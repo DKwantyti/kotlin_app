@@ -176,9 +176,10 @@
     <string
         name="retry">Try again</string>
     <string
-        name="group_label">Group conversation</string>
+        name="group_label">Group</string>
     <string
-        name="direct_label">Direct conversation</string>
+        name="direct_label">Direct</string>
+    <string name="channel_no_messages">No messages yet</string>
     <string
         name="no_teachers">No teachers are available yet. Please check with your university team.</string>
     <string

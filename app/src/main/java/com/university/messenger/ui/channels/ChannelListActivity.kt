@@ -39,6 +39,10 @@ import com.university.messenger.ui.AvatarImages
 import com.university.messenger.ui.prepareAvatar
 import com.university.messenger.ui.showServerSettings
 import kotlinx.coroutines.launch
+import androidx.core.view.isVisible
+import java.time.Instant
+import java.time.ZoneId
+import java.time.format.DateTimeFormatter
 
 data class ChannelScreenState(
     val loading: Boolean = false,
@@ -323,6 +327,7 @@ private class ChannelAdapter(
     private val onClick: (ChannelResponse) -> Unit,
 ) : RecyclerView.Adapter<ChannelAdapter.Holder>() {
     private val items = mutableListOf<ChannelResponse>()
+    private val clock = DateTimeFormatter.ofPattern("HH:mm").withZone(ZoneId.systemDefault())
 
     fun submit(data: List<ChannelResponse>) {
         items.clear()
@@ -337,10 +342,20 @@ private class ChannelAdapter(
 
     override fun onBindViewHolder(holder: Holder, position: Int) {
         val item = items[position]
-        avatars.show(holder.binding.channelAvatar, item.avatarVersion, R.drawable.ic_campus_chat) { groupAvatar(item.id) }
-        holder.binding.channelTitle.text = item.title
-        holder.binding.channelKind.setText(if (item.kind == "DIRECT") R.string.direct_label else R.string.group_label)
-        holder.binding.root.setOnClickListener { onClick(item) }
+        val binding = holder.binding
+        avatars.show(binding.channelAvatar, item.avatarVersion, R.drawable.ic_campus_chat) { groupAvatar(item.id) }
+        binding.channelTitle.text = item.title
+        binding.channelKind.setText(if (item.kind == "DIRECT") R.string.direct_label else R.string.group_label)
+        val latest = item.lastMessage
+        if (latest == null) {
+            binding.lastMessageAuthor.setText(R.string.channel_no_messages)
+        } else {
+            binding.lastMessageAuthor.text = latest.authorName
+        }
+        val time = latest?.let { runCatching { clock.format(Instant.parse(it.createdAt)) }.getOrNull() }
+        binding.lastMessageTime.text = time
+        binding.lastMessageTime.isVisible = time != null
+        binding.root.setOnClickListener { onClick(item) }
     }
 
     override fun getItemCount(): Int = items.size
