@@ -1,6 +1,9 @@
 package com.university.messenger.server.route
 
 import com.university.messenger.domain.api.CreateGroupRequest
+import com.university.messenger.domain.api.ChannelDetailsResponse
+import com.university.messenger.domain.api.ChannelMemberResponse
+import com.university.messenger.domain.model.ChannelKind
 import com.university.messenger.domain.api.GroupMailRequest
 import com.university.messenger.domain.api.AddChannelMemberRequest
 import com.university.messenger.domain.api.EditMessageRequest
@@ -25,6 +28,7 @@ import io.ktor.server.routing.delete
 import io.ktor.server.routing.get
 import io.ktor.server.routing.patch
 import io.ktor.server.routing.post
+import io.ktor.server.routing.put
 import io.ktor.server.routing.route
 import io.ktor.server.websocket.webSocket
 import io.ktor.utils.io.jvm.javaio.toInputStream
@@ -52,7 +56,52 @@ fun Route.channelRoutes(context: AppContext) {
         post("/{id}/members") {
             val actor = call.account(context)
             val request = call.receive<AddChannelMemberRequest>()
-            context.channels.addMember(actor, call.pathId("id"), request.email)
+            val id = call.pathId("id")
+            context.channels.addMember(actor, id, request.email)
+            context.live.channelChanged(id)
+            call.respond(HttpStatusCode.NoContent)
+        }
+        get("/{id}") {
+            val actor = call.account(context)
+            val (channel, members) = context.channels.details(actor, call.pathId("id"))
+            call.respond(ChannelDetailsResponse(channel.toResponse(actor.id), members.map { member ->
+                ChannelMemberResponse(
+                    member.id.toString(), member.displayName,
+                    channel.kind == ChannelKind.GROUP && member.id == channel.createdBy,
+                    member.avatarVersion?.toString(),
+                )
+            }))
+        }
+        patch("/{id}") {
+            val actor = call.account(context)
+            val request = call.receive<CreateGroupRequest>()
+            val channel = context.channels.updateGroup(actor, call.pathId("id"), request.name, request.description)
+            context.live.channelChanged(channel.id)
+            call.respond(channel.toResponse(actor.id))
+        }
+        delete("/{id}/members/{memberId}") {
+            val id = call.pathId("id")
+            context.channels.removeMember(call.account(context), id, call.pathId("memberId"))
+            context.live.channelChanged(id)
+            call.respond(HttpStatusCode.NoContent)
+        }
+        get("/{id}/members/{memberId}/avatar") {
+            call.respondAvatar(context.channels.memberAvatar(call.account(context), call.pathId("id"), call.pathId("memberId")))
+        }
+        get("/{id}/avatar") {
+            call.respondAvatar(context.channels.groupAvatar(call.account(context), call.pathId("id")))
+        }
+        put("/{id}/avatar") {
+            val actor = call.account(context)
+            val id = call.pathId("id")
+            context.channels.setGroupAvatar(actor, id, call.receiveAvatar())
+            context.live.channelChanged(id)
+            call.respond(HttpStatusCode.NoContent)
+        }
+        delete("/{id}/avatar") {
+            val id = call.pathId("id")
+            context.channels.setGroupAvatar(call.account(context), id, null)
+            context.live.channelChanged(id)
             call.respond(HttpStatusCode.NoContent)
         }
         post("/{id}/mail") {
@@ -119,7 +168,7 @@ fun Route.channelRoutes(context: AppContext) {
                 close(CloseReason(CloseReason.Codes.VIOLATED_POLICY, error.message ?: "Not allowed"))
                 return@webSocket
             }
-            context.live.join(channelId, this)
+            context.live.join(channelId, this) { context.channels.requireMember(actor, channelId) }
         }
     }
     post("/api/direct/{userId}") {

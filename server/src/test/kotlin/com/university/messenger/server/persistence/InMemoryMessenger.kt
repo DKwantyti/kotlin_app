@@ -5,6 +5,7 @@ import com.university.messenger.domain.model.AccountFactory
 import com.university.messenger.domain.model.Attachment
 import com.university.messenger.domain.model.ChannelKind
 import com.university.messenger.domain.model.ChannelSummary
+import com.university.messenger.domain.model.ChannelMember
 import com.university.messenger.domain.model.DirectChannelKey
 import com.university.messenger.domain.model.Message
 import com.university.messenger.domain.model.Role
@@ -23,6 +24,8 @@ class InMemoryMessenger : UserRepository, ChannelRepository, MessageRepository {
         val role: Role,
         val department: String?,
         var deletedAt: Instant?,
+        var avatar: ByteArray? = null,
+        var avatarVersion: UUID? = null,
     ) {
         fun account(): Account = AccountFactory.restore(role, id, email, displayName, department, deletedAt)
     }
@@ -35,6 +38,8 @@ class InMemoryMessenger : UserRepository, ChannelRepository, MessageRepository {
         val createdBy: UUID,
         val directKey: String?,
         var deletedAt: Instant?,
+        var avatar: ByteArray? = null,
+        var avatarVersion: UUID? = null,
     )
 
     private val users = linkedMapOf<UUID, UserRecord>()
@@ -152,6 +157,41 @@ class InMemoryMessenger : UserRepository, ChannelRepository, MessageRepository {
 
     override fun isMember(channelId: UUID, userId: UUID): Boolean {
         return members[channelId]?.contains(userId) == true
+    }
+
+    override fun members(channelId: UUID): List<ChannelMember> =
+        members[channelId].orEmpty().mapNotNull { id ->
+            users[id]?.takeIf { it.deletedAt == null }?.let { ChannelMember(id, it.displayName, it.avatarVersion) }
+        }
+
+    override fun removeMember(channelId: UUID, userId: UUID) {
+        members[channelId]?.remove(userId)
+    }
+
+    override fun hasVisibleMessagesFrom(channelId: UUID, userId: UUID): Boolean =
+        messages.any { it.channelId == channelId && it.authorId == userId && !it.isDeleted() }
+
+    override fun updateGroup(channelId: UUID, name: String, description: String?) {
+        val channel = channels.getValue(channelId)
+        channels[channelId] = channel.copy(name = name, description = description)
+    }
+
+    override fun readUserAvatar(id: UUID): ByteArray? = users[id]?.takeIf { it.deletedAt == null }?.avatar
+
+    override fun writeUserAvatar(id: UUID, image: ByteArray?) {
+        users[id]?.let {
+            it.avatar = image
+            it.avatarVersion = image?.let { UUID.randomUUID() }
+        }
+    }
+
+    override fun readGroupAvatar(channelId: UUID): ByteArray? = channels[channelId]?.avatar
+
+    override fun writeGroupAvatar(channelId: UUID, image: ByteArray?) {
+        channels[channelId]?.let {
+            it.avatar = image
+            it.avatarVersion = image?.let { UUID.randomUUID() }
+        }
     }
 
     override fun append(
@@ -286,7 +326,7 @@ class InMemoryMessenger : UserRepository, ChannelRepository, MessageRepository {
     }
 
     private fun summary(record: ChannelRecord, title: String): ChannelSummary {
-        return ChannelSummary(record.id, title, record.description, record.kind, record.createdBy, record.deletedAt)
+        return ChannelSummary(record.id, title, record.description, record.kind, record.createdBy, record.deletedAt, record.avatarVersion)
     }
 
     private fun peerName(channelId: UUID, userId: UUID): String {
@@ -295,9 +335,10 @@ class InMemoryMessenger : UserRepository, ChannelRepository, MessageRepository {
     }
 
     private fun named(message: Message): Message {
-        val name = users[message.authorId]?.displayName ?: message.authorName
+        val author = users[message.authorId]
         return message.copy(
-            authorName = name,
+            authorName = author?.displayName ?: message.authorName,
+            authorAvatarVersion = author?.avatarVersion,
             attachments = message.attachments.filterNot { it.isDeleted() },
         )
     }

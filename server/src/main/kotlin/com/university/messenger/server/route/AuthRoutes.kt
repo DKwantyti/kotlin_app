@@ -18,6 +18,8 @@ import io.ktor.server.routing.get
 import io.ktor.server.routing.patch
 import com.university.messenger.domain.api.UpdateProfileRequest
 import io.ktor.server.routing.route
+import io.ktor.server.routing.put
+import io.ktor.server.routing.delete
 
 fun Route.authRoutes(context: AppContext) {
     route("/api/auth") {
@@ -37,6 +39,21 @@ fun Route.authRoutes(context: AppContext) {
             call.respond(HttpStatusCode.Created, AuthResponse(result.token, result.account.toResponse()))
         }
         get("/me") { call.respond(call.account(context, requireVerified = false).toResponse()) }
+        get("/me/avatar") {
+            call.respondAvatar(context.users.readUserAvatar(call.account(context, requireVerified = false).id))
+        }
+        put("/me/avatar") {
+            val actor = call.account(context, requireVerified = false)
+            context.users.writeUserAvatar(actor.id, call.receiveAvatar())
+            context.channels.list(actor).forEach { context.live.channelChanged(it.id) }
+            call.respond(HttpStatusCode.NoContent)
+        }
+        delete("/me/avatar") {
+            val actor = call.account(context, requireVerified = false)
+            context.users.writeUserAvatar(actor.id, null)
+            context.channels.list(actor).forEach { context.live.channelChanged(it.id) }
+            call.respond(HttpStatusCode.NoContent)
+        }
         patch("/me") {
             val actor = call.account(context, requireVerified = false)
             val request = call.receive<UpdateProfileRequest>()

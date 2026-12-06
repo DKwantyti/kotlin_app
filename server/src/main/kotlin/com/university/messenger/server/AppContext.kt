@@ -120,6 +120,7 @@ fun ChannelSummary.toResponse(viewerId: UUID): ChannelResponse {
         kind = kind.name,
         canManageMembers = kind == com.university.messenger.domain.model.ChannelKind.GROUP && createdBy == viewerId,
         description = description,
+        avatarVersion = avatarVersion?.toString(),
     )
 }
 
@@ -134,6 +135,7 @@ fun Message.toResponse(): MessageResponse {
         updatedAt = updatedAt.toString(),
         replyToId = replyToId?.toString(),
         reactions = reactions.mapKeys { it.key.toString() },
+        authorAvatarVersion = authorAvatarVersion?.toString(),
         attachments = attachments.filterNot { it.isDeleted() }.map { attachment ->
             AttachmentResponse(
                 id = attachment.id.toString(),

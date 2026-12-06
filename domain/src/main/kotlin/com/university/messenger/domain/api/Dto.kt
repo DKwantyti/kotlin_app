@@ -91,7 +91,19 @@ data class ChannelResponse(
     val kind: String,
     val description: String? = null,
     val canManageMembers: Boolean = false,
+    val avatarVersion: String? = null,
 )
+
+@Serializable
+data class ChannelMemberResponse(
+    val id: String,
+    val displayName: String,
+    val owner: Boolean,
+    val avatarVersion: String? = null,
+)
+
+@Serializable
+data class ChannelDetailsResponse(val channel: ChannelResponse, val members: List<ChannelMemberResponse>)
 
 @Serializable
 data class AttachmentResponse(
@@ -113,6 +125,7 @@ data class MessageResponse(
     val attachments: List<AttachmentResponse>,
     val replyToId: String? = null,
     val reactions: Map<String, String> = emptyMap(),
+    val authorAvatarVersion: String? = null,
 )
 
 @Serializable

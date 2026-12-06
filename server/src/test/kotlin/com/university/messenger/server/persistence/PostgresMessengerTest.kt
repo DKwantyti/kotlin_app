@@ -4,6 +4,8 @@ import com.university.messenger.domain.api.EditMessageRequest
 import com.university.messenger.domain.api.MessageResponse
 import com.university.messenger.domain.api.PostMessageRequest
 import com.university.messenger.domain.api.ReactionRequest
+import com.university.messenger.domain.api.ChannelDetailsResponse
+import com.university.messenger.domain.api.CreateGroupRequest
 import com.university.messenger.server.AppContext
 import com.university.messenger.server.MemoryTokens
 import com.university.messenger.server.PlainHasher
@@ -22,6 +24,7 @@ import io.ktor.client.request.get
 import io.ktor.client.request.header
 import io.ktor.client.request.patch
 import io.ktor.client.request.post
+import io.ktor.client.request.put
 import io.ktor.client.request.setBody
 import io.ktor.client.request.forms.MultiPartFormDataContent
 import io.ktor.client.request.forms.formData
@@ -47,6 +50,9 @@ import java.nio.file.Files
 import java.nio.file.Path
 import java.sql.DriverManager
 import java.util.UUID
+import java.awt.image.BufferedImage
+import java.io.ByteArrayOutputStream
+import javax.imageio.ImageIO
 
 @EnabledIfEnvironmentVariable(named = "TEST_DB_URL", matches = "jdbc:postgresql:.*")
 class PostgresMessengerTest {
@@ -126,10 +132,66 @@ class PostgresMessengerTest {
                 assertTrue(mail.unsubscribe(unsubscribe))
                 assertFalse(mail.preferences(student.id).notifications)
                 assertFalse(mail.unsubscribe(unsubscribe + "x"))
+
+                verifyGroupManagement(
+                    context, group.id, student.id,
+                    context.auth.login(student.email, "Haslo123").token,
+                    context.auth.login(teacher.email, "Haslo123").token,
+                )
             } finally {
                 admin.createStatement().use { it.execute("DROP SCHEMA $schema CASCADE") }
             }
         }
+    }
+
+    private fun verifyGroupManagement(
+        context: AppContext,
+        groupId: UUID,
+        memberId: UUID,
+        memberToken: String,
+        ownerToken: String,
+    ) = testApplication {
+        application { module(context) }
+        val http = createClient { install(ContentNegotiation) { json() } }
+        val path = "/api/channels/$groupId"
+        val image = ByteArrayOutputStream().apply {
+            ImageIO.write(BufferedImage(16, 16, BufferedImage.TYPE_INT_RGB), "jpeg", this)
+        }.toByteArray()
+        assertEquals(HttpStatusCode.NoContent, http.put("/api/auth/me/avatar") {
+            bearerAuth(memberToken)
+            contentType(ContentType.Image.JPEG)
+            setBody(image)
+        }.status)
+        assertEquals(HttpStatusCode.NoContent, http.put("$path/avatar") {
+            bearerAuth(ownerToken)
+            contentType(ContentType.Image.JPEG)
+            setBody(image)
+        }.status)
+        val details = http.get(path) { bearerAuth(memberToken) }.body<ChannelDetailsResponse>()
+        assertEquals(2, details.members.size)
+        assertTrue(details.channel.avatarVersion != null)
+        assertTrue(details.members.single { it.id == memberId.toString() }.avatarVersion != null)
+        assertEquals(HttpStatusCode.OK, http.get("$path/avatar") { bearerAuth(memberToken) }.status)
+        assertEquals(HttpStatusCode.OK, http.patch(path) {
+            bearerAuth(ownerToken)
+            contentType(ContentType.Application.Json)
+            setBody(CreateGroupRequest("Renamed Seminar", "Updated description"))
+        }.status)
+        assertEquals(HttpStatusCode.Created, http.post("$path/messages") {
+            bearerAuth(memberToken)
+            contentType(ContentType.Application.Json)
+            setBody(PostMessageRequest("Last message"))
+        }.status)
+        assertEquals(HttpStatusCode.NoContent, http.delete("$path/members/$memberId") { bearerAuth(ownerToken) }.status)
+        assertEquals(HttpStatusCode.Forbidden, http.get(path) { bearerAuth(memberToken) }.status)
+        val changed = http.get(path) { bearerAuth(ownerToken) }.body<ChannelDetailsResponse>()
+        assertEquals("Renamed Seminar", changed.channel.title)
+        assertEquals(1, changed.members.size)
+        val messages = http.get("$path/messages") { bearerAuth(ownerToken) }.body<List<MessageResponse>>()
+        assertTrue(messages.single { it.authorId == memberId.toString() }.authorAvatarVersion != null)
+        assertEquals(HttpStatusCode.OK, http.get("$path/members/$memberId/avatar") { bearerAuth(ownerToken) }.status)
+        assertEquals(HttpStatusCode.NoContent, http.delete("$path/avatar") { bearerAuth(ownerToken) }.status)
+        assertEquals(HttpStatusCode.NotFound, http.get("$path/avatar") { bearerAuth(ownerToken) }.status)
     }
 
     private fun verifyMessageCrud(

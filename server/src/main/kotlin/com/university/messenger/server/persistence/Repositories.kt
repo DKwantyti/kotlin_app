@@ -3,6 +3,7 @@ package com.university.messenger.server.persistence
 import com.university.messenger.domain.model.Account
 import com.university.messenger.domain.model.Attachment
 import com.university.messenger.domain.model.ChannelSummary
+import com.university.messenger.domain.model.ChannelMember
 import com.university.messenger.domain.model.Message
 import com.university.messenger.domain.model.Role
 import com.university.messenger.domain.model.StudentItem
@@ -52,6 +53,8 @@ interface UserRepository {
     fun findByEmail(email: String): StoredUser?
     fun findById(id: UUID): StoredUser?
     fun listByRole(role: Role, includeDeleted: Boolean): List<Account>
+    fun readUserAvatar(id: UUID): ByteArray?
+    fun writeUserAvatar(id: UUID, image: ByteArray?)
 }
 
 interface ChannelRepository {
@@ -62,6 +65,12 @@ interface ChannelRepository {
     fun findChannel(id: UUID): ChannelSummary?
     fun isMember(channelId: UUID, userId: UUID): Boolean
     fun addMember(channelId: UUID, userId: UUID)
+    fun members(channelId: UUID): List<ChannelMember>
+    fun hasVisibleMessagesFrom(channelId: UUID, userId: UUID): Boolean
+    fun removeMember(channelId: UUID, userId: UUID)
+    fun updateGroup(channelId: UUID, name: String, description: String?)
+    fun readGroupAvatar(channelId: UUID): ByteArray?
+    fun writeGroupAvatar(channelId: UUID, image: ByteArray?)
 }
 
 interface MessageRepository {

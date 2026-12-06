@@ -78,7 +78,7 @@ class PostgresMessageRepository : MessageRepository {
         return DatabaseFactory.transaction { sql ->
             val headers = sql.query(
                 """
-                SELECT m.id, m.channel_id, m.author_id, u.display_name, m.body,
+                SELECT m.id, m.channel_id, m.author_id, u.display_name, u.avatar_version, m.body,
                        m.created_at, m.updated_at, m.deleted_at, m.reply_to_id
                 FROM messages m
                 JOIN users u ON u.id = m.author_id
@@ -105,7 +105,7 @@ class PostgresMessageRepository : MessageRepository {
         return DatabaseFactory.transaction { sql ->
             val header = sql.one(
                 """
-                SELECT m.id, m.channel_id, m.author_id, u.display_name, m.body,
+                SELECT m.id, m.channel_id, m.author_id, u.display_name, u.avatar_version, m.body,
                        m.created_at, m.updated_at, m.deleted_at, m.reply_to_id
                 FROM messages m
                 JOIN users u ON u.id = m.author_id
@@ -270,9 +270,13 @@ private data class MessageHeader(
     val updatedAt: Instant,
     val deletedAt: Instant?,
     val replyToId: UUID?,
+    val authorAvatarVersion: UUID?,
 ) {
     fun toMessage(attachments: List<Attachment>, reactions: Map<UUID, String>): Message {
-        return Message(id, channelId, authorId, authorName, body, createdAt, updatedAt, attachments, deletedAt, replyToId, reactions)
+        return Message(
+            id, channelId, authorId, authorName, body, createdAt, updatedAt, attachments, deletedAt,
+            replyToId, reactions, authorAvatarVersion,
+        )
     }
 }
 
@@ -287,6 +291,7 @@ private fun ResultSet.toHeader(): MessageHeader {
         updatedAt = instant("updated_at") ?: Instant.EPOCH,
         deletedAt = instant("deleted_at"),
         replyToId = getObject("reply_to_id", UUID::class.java),
+        authorAvatarVersion = getObject("avatar_version", UUID::class.java),
     )
 }
 

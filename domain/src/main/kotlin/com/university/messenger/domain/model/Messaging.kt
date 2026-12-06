@@ -18,7 +18,14 @@ data class ChannelSummary(
     val kind: ChannelKind,
     val createdBy: UUID,
     override val deletedAt: Instant?,
+    val avatarVersion: UUID? = null,
 ) : Identifiable, SoftDeletable
+
+data class ChannelMember(
+    val id: UUID,
+    val displayName: String,
+    val avatarVersion: UUID?,
+)
 
 data class Attachment(
     override val id: UUID,
@@ -41,6 +48,7 @@ data class Message(
     override val deletedAt: Instant?,
     val replyToId: UUID? = null,
     val reactions: Map<UUID, String> = emptyMap(),
+    val authorAvatarVersion: UUID? = null,
 ) : Identifiable, SoftDeletable
 
 data class StudentItem(

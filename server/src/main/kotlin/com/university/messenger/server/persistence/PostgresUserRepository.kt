@@ -12,6 +12,19 @@ import java.time.Instant
 import java.util.UUID
 
 class PostgresUserRepository : UserRepository {
+    override fun readUserAvatar(id: UUID): ByteArray? = DatabaseFactory.transaction { sql ->
+        sql.one("SELECT avatar FROM users WHERE id = ? AND deleted_at IS NULL", id) { it.getBytes("avatar") }
+    }
+
+    override fun writeUserAvatar(id: UUID, image: ByteArray?) {
+        DatabaseFactory.transaction { sql ->
+            sql.update(
+                "UPDATE users SET avatar = ?, avatar_version = ? WHERE id = ? AND deleted_at IS NULL",
+                image, image?.let { UUID.randomUUID() }, id,
+            )
+        }
+    }
+
     override fun insertStudent(id: UUID, email: String, passwordHash: String, displayName: String): Account {
         val now = Instant.now()
         write {

@@ -3,6 +3,7 @@ package com.university.messenger.server.persistence
 import com.university.messenger.domain.model.Account
 import com.university.messenger.domain.model.ChannelKind
 import com.university.messenger.domain.model.ChannelSummary
+import com.university.messenger.domain.model.ChannelMember
 import com.university.messenger.domain.model.DirectChannelKey
 import java.sql.ResultSet
 import java.sql.SQLException
@@ -39,7 +40,7 @@ class PostgresChannelRepository : ChannelRepository {
         return DatabaseFactory.transaction { sql ->
             sql.one(
                 """
-                SELECT id, name, description, kind, created_by, deleted_at
+                SELECT id, name, description, kind, created_by, deleted_at, avatar_version
                 FROM channels
                 WHERE direct_key = ? AND deleted_at IS NULL
                 """.trimIndent(),
@@ -91,7 +92,7 @@ class PostgresChannelRepository : ChannelRepository {
         return DatabaseFactory.transaction { sql ->
             sql.query(
                 """
-                SELECT c.id, c.description, c.kind, c.created_by, c.deleted_at,
+                SELECT c.id, c.description, c.kind, c.created_by, c.deleted_at, c.avatar_version,
                        CASE WHEN c.kind = 'DIRECT' THEN (
                            SELECT u.display_name
                            FROM channel_members cm
@@ -116,7 +117,7 @@ class PostgresChannelRepository : ChannelRepository {
         return DatabaseFactory.transaction { sql ->
             sql.one(
                 """
-                SELECT id, name AS title, description, kind, created_by, deleted_at
+                SELECT id, name AS title, description, kind, created_by, deleted_at, avatar_version
                 FROM channels
                 WHERE id = ?
                 """.trimIndent(),
@@ -146,6 +147,53 @@ class PostgresChannelRepository : ChannelRepository {
             ) { true } ?: false
         }
     }
+
+    override fun members(channelId: UUID): List<ChannelMember> = DatabaseFactory.transaction { sql ->
+        sql.query(
+            """
+            SELECT u.id, u.display_name, u.avatar_version
+            FROM channel_members cm JOIN users u ON u.id = cm.user_id
+            WHERE cm.channel_id = ? AND u.deleted_at IS NULL
+            ORDER BY lower(u.display_name), u.id
+            """.trimIndent(),
+            channelId,
+        ) { ChannelMember(it.uuid("id"), it.getString("display_name"), it.getObject("avatar_version", UUID::class.java)) }
+    }
+
+    override fun removeMember(channelId: UUID, userId: UUID) {
+        DatabaseFactory.transaction { sql ->
+            sql.update("DELETE FROM channel_members WHERE channel_id = ? AND user_id = ?", channelId, userId)
+        }
+    }
+
+    override fun hasVisibleMessagesFrom(channelId: UUID, userId: UUID): Boolean = DatabaseFactory.transaction { sql ->
+        sql.one(
+            "SELECT 1 FROM messages WHERE channel_id = ? AND author_id = ? AND deleted_at IS NULL LIMIT 1",
+            channelId, userId,
+        ) { true } ?: false
+    }
+
+    override fun updateGroup(channelId: UUID, name: String, description: String?) {
+        DatabaseFactory.transaction { sql ->
+            sql.update(
+                "UPDATE channels SET name = ?, description = ? WHERE id = ? AND kind = 'GROUP' AND deleted_at IS NULL",
+                name, description, channelId,
+            )
+        }
+    }
+
+    override fun readGroupAvatar(channelId: UUID): ByteArray? = DatabaseFactory.transaction { sql ->
+        sql.one("SELECT avatar FROM channels WHERE id = ? AND deleted_at IS NULL", channelId) { it.getBytes("avatar") }
+    }
+
+    override fun writeGroupAvatar(channelId: UUID, image: ByteArray?) {
+        DatabaseFactory.transaction { sql ->
+            sql.update(
+                "UPDATE channels SET avatar = ?, avatar_version = ? WHERE id = ? AND kind = 'GROUP' AND deleted_at IS NULL",
+                image, image?.let { UUID.randomUUID() }, channelId,
+            )
+        }
+    }
 }
 
 private fun ResultSet.toChannel(title: String): ChannelSummary {
@@ -156,5 +204,6 @@ private fun ResultSet.toChannel(title: String): ChannelSummary {
         kind = ChannelKind.valueOf(getString("kind")),
         createdBy = uuid("created_by"),
         deletedAt = instant("deleted_at"),
+        avatarVersion = getObject("avatar_version", UUID::class.java),
     )
 }
