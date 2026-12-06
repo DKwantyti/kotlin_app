@@ -33,6 +33,7 @@ import com.university.messenger.domain.api.ChannelResponse
 import com.university.messenger.domain.api.UserResponse
 import com.university.messenger.ui.chat.ChatActivity
 import com.university.messenger.ui.logout
+import com.university.messenger.ui.showServerSettings
 import kotlinx.coroutines.launch
 
 data class ChannelScreenState(
@@ -149,6 +150,7 @@ class ChannelListActivity : AppCompatActivity() {
         binding.newGroupButton.setOnClickListener { askForGroup() }
         binding.teachersButton.setOnClickListener { pickTeacher() }
         binding.profileButton.setOnClickListener { viewModel.loadProfile(::showProfile) }
+        binding.serverSettingsButton.setOnClickListener { showServerSettings { logout() } }
         binding.logoutButton.setOnClickListener { logout() }
         viewModel.state.observe(this) { state ->
             adapter.submit(state.channels)

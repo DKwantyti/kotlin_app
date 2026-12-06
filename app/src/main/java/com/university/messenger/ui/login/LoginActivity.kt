@@ -13,6 +13,7 @@ import com.university.messenger.data.MessengerRepository
 import com.university.messenger.data.SessionStore
 import com.university.messenger.databinding.ActivityLoginBinding
 import com.university.messenger.ui.ScreenState
+import com.university.messenger.ui.showServerSettings
 import com.university.messenger.ui.channels.ChannelListActivity
 import androidx.lifecycle.LiveData
 import androidx.lifecycle.MutableLiveData
@@ -56,19 +57,19 @@ class LoginActivity : AppCompatActivity() {
         val binding = ActivityLoginBinding.inflate(layoutInflater)
         setContentView(binding.root)
         fitWindowContent(binding.root)
-        binding.serverUrl.setText(SessionStore.baseUrl)
+        binding.serverSettingsButton.setOnClickListener { showServerSettings() }
         binding.loginButton.setOnClickListener {
-            SessionStore.baseUrl = binding.serverUrl.text.toString()
             viewModel.login(binding.email.text.toString(), binding.password.text.toString())
         }
         binding.registerButton.setOnClickListener {
-            SessionStore.baseUrl = binding.serverUrl.text.toString()
             startActivity(Intent(this, com.university.messenger.ui.register.RegisterActivity::class.java))
         }
         viewModel.state.observe(this) { state ->
             binding.errorText.visibility = if (state.error == null) View.GONE else View.VISIBLE
             binding.errorText.text = state.error
             binding.loginButton.isEnabled = !state.loading
+            binding.registerButton.isEnabled = !state.loading
+            binding.serverSettingsButton.isEnabled = !state.loading
             binding.loading.visibility = if (state.loading) View.VISIBLE else View.GONE
             if (state.done) openChannels()
         }

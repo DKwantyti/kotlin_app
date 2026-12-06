@@ -44,6 +44,13 @@ class ApiException(message: String) : Exception(message)
 
 class MessengerApi(private val client: io.ktor.client.HttpClient = ApiClient.http) {
     private val json = Json { ignoreUnknownKeys = true }
+
+    suspend fun checkHealth(serverUrl: String): Boolean {
+        val response = client.get("$serverUrl/health") {
+            timeout { requestTimeoutMillis = 5_000 }
+        }
+        return response.status.value == 200 && response.body<Map<String, String>>()["status"] == "ok"
+    }
     suspend fun register(email: String, password: String, displayName: String): AuthResponse {
         return client.post(url("/api/auth/register")) {
             contentType(ContentType.Application.Json)
@@ -217,14 +224,16 @@ class MessengerApi(private val client: io.ktor.client.HttpClient = ApiClient.htt
         }
     }
 
-    private fun url(path: String): String = SessionStore.baseUrl.trimEnd('/') + path
+    private fun url(path: String): String {
+        val base = SessionStore.baseUrl
+        if (base.isEmpty()) throw ApiException("Set a server address in Server settings first")
+        return base + path
+    }
 
-    private fun liveUrl(channelId: String): String {
-        val base = SessionStore.baseUrl.trimEnd('/')
+    private fun liveUrl(channelId: String): String =
+        url("/api/channels/$channelId/live")
             .replaceFirst("https://", "wss://")
             .replaceFirst("http://", "ws://")
-        return "$base/api/channels/$channelId/live"
-    }
 
     private fun io.ktor.client.request.HttpRequestBuilder.auth() {
         val token = SessionStore.token ?: return

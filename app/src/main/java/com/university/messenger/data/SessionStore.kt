@@ -1,6 +1,7 @@
 package com.university.messenger.data
 
 import android.content.Context
+import com.university.messenger.BuildConfig
 
 object SessionStore {
     private const val FILE = "session"
@@ -13,6 +14,10 @@ object SessionStore {
 
     fun init(context: Context) {
         prefs = context.applicationContext.getSharedPreferences(FILE, Context.MODE_PRIVATE)
+        val saved = prefs.getString(BASE_URL, null)
+        if ((!saved.isNullOrBlank() && normalizeServerUrl(saved, BuildConfig.DEBUG) == null) || baseUrl.isEmpty()) {
+            clearSession()
+        }
     }
 
     var token: String?
@@ -42,11 +47,17 @@ object SessionStore {
         }
         private set(value) { prefs.edit().putString("user_id", value).apply() }
 
-    var baseUrl: String
-        get() = prefs.getString(BASE_URL, null)?.takeIf { it.isNotBlank() } ?: "http://10.0.2.2:8080"
-        set(value) {
-            prefs.edit().putString(BASE_URL, value.trim().trimEnd('/')).apply()
-        }
+    val defaultBaseUrl: String
+        get() = if (BuildConfig.DEBUG) "http://10.0.2.2:8080" else ""
+
+    val baseUrl: String
+        get() = prefs.getString(BASE_URL, null)?.let { normalizeServerUrl(it, BuildConfig.DEBUG) } ?: defaultBaseUrl
+
+    fun changeServer(validatedUrl: String): Boolean {
+        if (validatedUrl == baseUrl) return false
+        sessionClearedEditor().putString(BASE_URL, validatedUrl).apply()
+        return true
+    }
 
     fun saveLogin(token: String, role: String, displayName: String, userId: String) {
         this.token = token
@@ -56,6 +67,8 @@ object SessionStore {
     }
 
     fun clearSession() {
-        prefs.edit().remove(TOKEN).remove(ROLE).remove(NAME).remove("user_id").apply()
+        sessionClearedEditor().apply()
     }
+
+    private fun sessionClearedEditor() = prefs.edit().remove(TOKEN).remove(ROLE).remove(NAME).remove("user_id")
 }

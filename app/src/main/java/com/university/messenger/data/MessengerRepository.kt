@@ -8,6 +8,8 @@ import java.io.File
 import java.io.InputStream
 
 class MessengerRepository(private val api: MessengerApi = MessengerApi()) {
+    suspend fun checkServer(serverUrl: String): Boolean = api.checkHealth(serverUrl)
+
     suspend fun login(email: String, password: String) {
         val response = api.login(email, password)
         SessionStore.saveLogin(response.token, response.user.role, response.user.displayName, response.user.id)

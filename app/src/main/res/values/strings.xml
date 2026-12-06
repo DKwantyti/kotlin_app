@@ -163,7 +163,14 @@
     <string
         name="password_help">At least 8 characters, including a letter and a number</string>
     <string
-        name="server_help">Use the address provided by your project team.</string>
+        name="server_settings">Server settings</string>
+    <string name="server_test_connection">Test connection</string>
+    <string name="server_reset_default">Reset to default</string>
+    <string name="server_checking">Checking connection…</string>
+    <string name="server_reachable">Connected to UniMessenger API</string>
+    <string name="server_unreachable">Could not reach UniMessenger API at this address.</string>
+    <string name="server_invalid_url">Enter a full HTTP or HTTPS URL with host and optional port.</string>
+    <string name="server_invalid_https_url">Enter a full HTTPS URL with host and optional port.</string>
     <string
         name="conversations_subtitle">Keep your campus connections close.</string>
     <string

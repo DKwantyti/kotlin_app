@@ -15,7 +15,6 @@ import androidx.lifecycle.viewModelScope
 import com.university.messenger.R
 import com.university.messenger.data.MessengerGraph
 import com.university.messenger.data.MessengerRepository
-import com.university.messenger.data.SessionStore
 import com.university.messenger.databinding.ActivityRegisterBinding
 import com.university.messenger.domain.policy.RegistrationRules
 import com.university.messenger.ui.ScreenState
@@ -67,9 +66,7 @@ class RegisterActivity : AppCompatActivity() {
             showConfirmation(checked && confirmingTeacher)
         }
         showConfirmation(savedInstanceState?.getBoolean("confirming_teacher") == true)
-        binding.serverUrl.setText(SessionStore.baseUrl)
         binding.registerButton.setOnClickListener {
-            SessionStore.baseUrl = binding.serverUrl.text.toString()
             val teacher = binding.teacherAccount.isChecked
             if (teacher && !confirmingTeacher) {
                 showConfirmation(true)
