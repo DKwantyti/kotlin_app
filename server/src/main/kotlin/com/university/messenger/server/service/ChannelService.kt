@@ -54,6 +54,13 @@ class ChannelService(
         channels.removeMember(channelId, memberId)
     }
 
+    fun leaveGroup(actor: Account, channelId: UUID) {
+        val channel = requireMember(actor, channelId)
+        if (channel.kind != ChannelKind.GROUP) throw AppException.BadRequest("Only groups can be left")
+        if (channel.createdBy == actor.id) throw AppException.BadRequest("The group owner cannot leave")
+        channels.removeMember(channelId, actor.id)
+    }
+
     fun groupAvatar(actor: Account, channelId: UUID): ByteArray? {
         requireMember(actor, channelId)
         return channels.readGroupAvatar(channelId)

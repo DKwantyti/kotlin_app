@@ -85,6 +85,12 @@ fun Route.channelRoutes(context: AppContext) {
             context.live.channelChanged(id)
             call.respond(HttpStatusCode.NoContent)
         }
+        delete("/{id}/membership") {
+            val id = call.pathId("id")
+            context.channels.leaveGroup(call.account(context), id)
+            context.live.channelChanged(id)
+            call.respond(HttpStatusCode.NoContent)
+        }
         get("/{id}/members/{memberId}/avatar") {
             call.respondAvatar(context.channels.memberAvatar(call.account(context), call.pathId("id"), call.pathId("memberId")))
         }

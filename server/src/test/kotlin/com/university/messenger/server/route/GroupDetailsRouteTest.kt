@@ -1,6 +1,7 @@
 package com.university.messenger.server.route
 
 import com.university.messenger.domain.api.ChannelDetailsResponse
+import com.university.messenger.domain.api.ChannelResponse
 import com.university.messenger.domain.api.CreateGroupRequest
 import com.university.messenger.server.MemoryTokens
 import com.university.messenger.server.PlainHasher
@@ -32,6 +33,42 @@ import java.io.ByteArrayOutputStream
 import javax.imageio.ImageIO
 
 class GroupDetailsRouteTest {
+    @Test
+    fun memberCanLeaveAGroupAndLosesAccess() = testApplication {
+        val store = InMemoryMessenger()
+        val context = buildContext(store, store, store, MemoryFileStorage(), PlainHasher(), MemoryTokens())
+        val owner = context.auth.registerStudent("owner@example.test", "TestPass123", "Owner")
+        val member = context.auth.registerStudent("member@example.test", "TestPass123", "Member")
+        val outsider = context.auth.registerStudent("guest@example.test", "TestPass123", "Guest")
+        val group = context.channels.createGroup(owner.account, "Seminar", null)
+        context.channels.addMember(owner.account, group.id, member.account.email)
+        val direct = store.createDirect(owner.account, member.account)
+        application { module(context) }
+        val http = createClient {
+            install(ContentNegotiation) { json() }
+            install(WebSockets)
+        }
+        val path = "/api/channels/${group.id}"
+        val membership = "$path/membership"
+
+        assertEquals(HttpStatusCode.Forbidden, http.delete(membership) { bearerAuth(outsider.token) }.status)
+        assertEquals(HttpStatusCode.BadRequest, http.delete(membership) { bearerAuth(owner.token) }.status)
+        assertEquals(HttpStatusCode.BadRequest, http.delete("/api/channels/${direct.id}/membership") {
+            bearerAuth(member.token)
+        }.status)
+        http.webSocket("$path/live", request = { bearerAuth(member.token) }) {
+            withTimeout(5_000) { incoming.receive() }
+            assertEquals(HttpStatusCode.NoContent, http.delete(membership) { bearerAuth(member.token) }.status)
+            assertEquals(CloseReason.Codes.VIOLATED_POLICY.code, withTimeout(5_000) { closeReason.await() }?.code)
+        }
+        assertEquals(HttpStatusCode.Forbidden, http.get("$path/messages") { bearerAuth(member.token) }.status)
+        assertEquals(HttpStatusCode.Forbidden, http.get(path) { bearerAuth(member.token) }.status)
+        val remaining = http.get("/api/channels") { bearerAuth(member.token) }.body<List<ChannelResponse>>()
+        assertEquals(listOf(direct.id.toString()), remaining.map { it.id })
+        val details = http.get(path) { bearerAuth(owner.token) }.body<ChannelDetailsResponse>()
+        assertEquals(listOf(owner.account.id.toString()), details.members.map { it.id })
+    }
+
     @Test
     fun onlyGroupMembersCanSeeRosterAndOnlyOwnerCanManageGroup() = testApplication {
         val store = InMemoryMessenger()

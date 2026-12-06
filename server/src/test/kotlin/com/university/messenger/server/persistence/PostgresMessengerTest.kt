@@ -5,6 +5,7 @@ import com.university.messenger.domain.api.MessageResponse
 import com.university.messenger.domain.api.PostMessageRequest
 import com.university.messenger.domain.api.ReactionRequest
 import com.university.messenger.domain.api.ChannelDetailsResponse
+import com.university.messenger.domain.api.AddChannelMemberRequest
 import com.university.messenger.domain.api.ChannelResponse
 import com.university.messenger.domain.api.CreateGroupRequest
 import com.university.messenger.server.AppContext
@@ -193,6 +194,17 @@ class PostgresMessengerTest {
         assertEquals(HttpStatusCode.OK, http.get("$path/members/$memberId/avatar") { bearerAuth(ownerToken) }.status)
         assertEquals(HttpStatusCode.NoContent, http.delete("$path/avatar") { bearerAuth(ownerToken) }.status)
         assertEquals(HttpStatusCode.NotFound, http.get("$path/avatar") { bearerAuth(ownerToken) }.status)
+        val member = context.users.findById(memberId)!!.account
+        assertEquals(HttpStatusCode.NoContent, http.post("$path/members") {
+            bearerAuth(ownerToken)
+            contentType(ContentType.Application.Json)
+            setBody(AddChannelMemberRequest(member.email))
+        }.status)
+        assertEquals(HttpStatusCode.NoContent, http.delete("$path/membership") { bearerAuth(memberToken) }.status)
+        val remaining = http.get("/api/channels") { bearerAuth(memberToken) }.body<List<ChannelResponse>>()
+        assertTrue(remaining.none { it.id == groupId.toString() })
+        val afterLeave = http.get(path) { bearerAuth(ownerToken) }.body<ChannelDetailsResponse>()
+        assertTrue(afterLeave.members.single().owner)
     }
 
     private fun verifyMessageCrud(
