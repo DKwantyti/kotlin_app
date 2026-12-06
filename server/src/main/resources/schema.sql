@@ -68,6 +68,25 @@ CREATE TABLE IF NOT EXISTS messages (
 
 ALTER TABLE messages ADD COLUMN IF NOT EXISTS reply_to_id UUID;
 
+DO $$
+BEGIN
+    IF NOT EXISTS (
+        SELECT 1 FROM pg_constraint
+        WHERE conrelid = 'messages'::regclass AND conname = 'messages_reply_to_fkey'
+    ) THEN
+        UPDATE messages AS reply
+        SET reply_to_id = NULL
+        WHERE reply.reply_to_id IS NOT NULL
+          AND NOT EXISTS (SELECT 1 FROM messages AS original WHERE original.id = reply.reply_to_id);
+
+        ALTER TABLE messages ADD CONSTRAINT messages_reply_to_fkey
+            FOREIGN KEY (reply_to_id) REFERENCES messages (id) ON DELETE SET NULL;
+    END IF;
+END;
+$$;
+
+CREATE INDEX IF NOT EXISTS messages_reply_to ON messages (reply_to_id);
+
 CREATE TABLE IF NOT EXISTS message_reactions (
     message_id UUID NOT NULL REFERENCES messages (id) ON DELETE CASCADE,
     user_id UUID NOT NULL REFERENCES users (id) ON DELETE CASCADE,

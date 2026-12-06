@@ -48,6 +48,10 @@ object DatabaseFactory {
 }
 
 internal class Sql(private val connection: Connection) {
+    fun executeScript(script: String) {
+        connection.createStatement().use { it.execute(script) }
+    }
+
     fun update(sql: String, vararg args: Any?): Int {
         return connection.prepareStatement(sql).use { statement ->
             bind(statement, args)

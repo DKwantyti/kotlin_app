@@ -1,36 +1,58 @@
 package com.university.messenger.server.persistence
 
-import com.university.messenger.domain.model.DeletionMode
+import com.university.messenger.domain.api.EditMessageRequest
+import com.university.messenger.domain.api.MessageResponse
+import com.university.messenger.domain.api.PostMessageRequest
+import com.university.messenger.domain.api.ReactionRequest
+import com.university.messenger.server.AppContext
 import com.university.messenger.server.MemoryTokens
 import com.university.messenger.server.PlainHasher
 import com.university.messenger.server.buildContext
 import com.university.messenger.server.config.DatabaseConfig
-import com.university.messenger.server.service.MemoryFileStorage
+import com.university.messenger.server.storage.LocalFileStorage
 import com.university.messenger.server.service.MailService
 import com.university.messenger.server.AppException
 import kotlinx.coroutines.runBlocking
 import com.university.messenger.server.module
+import io.ktor.client.call.body
+import io.ktor.client.plugins.contentnegotiation.ContentNegotiation
+import io.ktor.client.request.bearerAuth
+import io.ktor.client.request.delete
 import io.ktor.client.request.get
 import io.ktor.client.request.header
+import io.ktor.client.request.patch
+import io.ktor.client.request.post
+import io.ktor.client.request.setBody
+import io.ktor.client.request.forms.MultiPartFormDataContent
+import io.ktor.client.request.forms.formData
 import io.ktor.client.request.forms.submitForm
+import io.ktor.http.ContentType
+import io.ktor.http.Headers
 import io.ktor.http.HttpHeaders
 import io.ktor.http.HttpStatusCode
+import io.ktor.http.contentType
 import io.ktor.http.parameters
+import io.ktor.serialization.kotlinx.json.json
 import io.ktor.server.testing.testApplication
+import org.junit.jupiter.api.Assertions.assertArrayEquals
 import org.junit.jupiter.api.assertThrows
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertEquals
-import org.junit.jupiter.api.Assertions.assertNotNull
 import org.junit.jupiter.api.Assertions.assertNull
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.condition.EnabledIfEnvironmentVariable
-import java.io.ByteArrayInputStream
+import org.junit.jupiter.api.io.TempDir
+import java.nio.file.Files
+import java.nio.file.Path
 import java.sql.DriverManager
 import java.util.UUID
 
 @EnabledIfEnvironmentVariable(named = "TEST_DB_URL", matches = "jdbc:postgresql:.*")
 class PostgresMessengerTest {
+    @TempDir
+    lateinit var storageRoot: Path
+
     @Test
     fun groupProfileSearchAndDeletionUseRealPostgres() {
         val url = checkNotNull(System.getenv("TEST_DB_URL"))
@@ -45,7 +67,7 @@ class PostgresMessengerTest {
                 SchemaMigrator.run()
                 val users = PostgresUserRepository()
                 val messages = PostgresMessageRepository()
-                val files = MemoryFileStorage()
+                val files = LocalFileStorage(storageRoot)
                 val context = buildContext(users, PostgresChannelRepository(), messages, files, PlainHasher(), MemoryTokens())
                 val student = context.auth.registerStudent("student@uni.local", "Haslo123", "Student").account
                 val code = context.auth.issueTeacherCode("teacher@uni.local", "Mathematics")
@@ -56,20 +78,11 @@ class PostgresMessengerTest {
                 context.channels.addMember(renamed, group.id, student.email)
                 assertEquals(listOf(group.id), context.channels.list(student).map { it.id })
 
-                val message = context.messages.upload(
-                    student, group.id, "Integral.pdf", 4, "Draft", ByteArrayInputStream("data".toByteArray()),
+                verifyMessageCrud(
+                    context, group.id, student.id,
+                    context.auth.login(student.email, "Haslo123").token,
+                    context.auth.login(teacher.email, "Haslo123").token,
                 )
-                assertEquals(1, messages.studentItems(student.id).size)
-                context.messages.edit(student, message.id, "Solution")
-                assertEquals("Solution", context.messages.history(teacher, group.id, 20, "INTEGRAL").single().body)
-
-                context.messages.delete(student, message.id, DeletionMode.SOFT)
-                assertEquals(emptyList<Any>(), context.messages.history(teacher, group.id, 20, "integral"))
-                assertNotNull(messages.findMessage(message.id)?.deletedAt)
-                context.messages.delete(student, message.id, DeletionMode.HARD)
-                assertNull(messages.findMessage(message.id))
-                assertEquals(emptyList<Any>(), messages.studentItems(student.id))
-                assertEquals(1, files.deleted.size)
 
                 val sent = mutableListOf<Pair<String, String>>()
                 val mail = MailService({ to, _, body -> sent += to to body }, "https://messenger.example", "t".repeat(32))
@@ -118,4 +131,106 @@ class PostgresMessengerTest {
             }
         }
     }
+
+    private fun verifyMessageCrud(
+        context: AppContext,
+        groupId: UUID,
+        studentId: UUID,
+        studentToken: String,
+        teacherToken: String,
+    ) = testApplication {
+        application { module(context) }
+        val client = createClient { install(ContentNegotiation) { json() } }
+        val channelPath = "/api/channels/$groupId"
+        val bytes = "Calculus notes".toByteArray()
+        val upload = client.post("$channelPath/files") {
+            bearerAuth(studentToken)
+            setBody(MultiPartFormDataContent(formData {
+                append("file", bytes, Headers.build {
+                    append(HttpHeaders.ContentDisposition, "filename=\"Integral.txt\"")
+                })
+                append("body", "Draft")
+            }))
+        }
+        assertEquals(HttpStatusCode.Created, upload.status, upload.body<String>())
+        val message = upload.body<MessageResponse>()
+        val messageId = UUID.fromString(message.id)
+        val messagePath = "/api/messages/$messageId"
+        val attachmentId = UUID.fromString(message.attachments.single().id)
+        val attachmentPath = "/api/attachments/$attachmentId"
+        val item = PostgresMessageRepository().studentItems(studentId).single()
+        assertEquals(attachmentId, item.attachmentId)
+        val blob = Files.list(storageRoot).use { it.findFirst().orElseThrow() }
+
+        val download = client.get(attachmentPath) { bearerAuth(teacherToken) }
+        assertEquals(HttpStatusCode.OK, download.status)
+        assertArrayEquals(bytes, download.body<ByteArray>())
+        val edit = client.patch(messagePath) {
+            bearerAuth(studentToken)
+            contentType(ContentType.Application.Json)
+            setBody(EditMessageRequest("Solution"))
+        }
+        assertEquals(HttpStatusCode.OK, edit.status)
+        assertEquals("Solution", edit.body<MessageResponse>().body)
+        val history = client.get("$channelPath/messages?q=INTEGRAL") { bearerAuth(teacherToken) }
+        assertEquals(HttpStatusCode.OK, history.status)
+        assertEquals("Solution", history.body<List<MessageResponse>>().single().body)
+
+        val reaction = client.patch("$messagePath/reaction") {
+            bearerAuth(teacherToken)
+            contentType(ContentType.Application.Json)
+            setBody(ReactionRequest("👍"))
+        }
+        assertEquals(HttpStatusCode.OK, reaction.status)
+        val replyResponse = client.post("$channelPath/messages") {
+            bearerAuth(teacherToken)
+            contentType(ContentType.Application.Json)
+            setBody(PostMessageRequest("Reply", message.id))
+        }
+        assertEquals(HttpStatusCode.Created, replyResponse.status)
+        val reply = replyResponse.body<MessageResponse>()
+        assertEquals(message.id, reply.replyToId)
+        val unauthorizedDelete = client.delete("$messagePath?mode=hard") { bearerAuth(teacherToken) }
+        assertEquals(HttpStatusCode.Forbidden, unauthorizedDelete.status)
+
+        val softDelete = client.delete("$messagePath?mode=soft") { bearerAuth(studentToken) }
+        assertEquals(HttpStatusCode.NoContent, softDelete.status)
+        assertEquals(reply.id, client.get("$channelPath/messages") {
+            bearerAuth(teacherToken)
+        }.body<List<MessageResponse>>().single().id)
+        assertEquals(HttpStatusCode.NotFound, client.get(attachmentPath) { bearerAuth(teacherToken) }.status)
+        assertEquals(emptyList<Any>(), PostgresMessageRepository().studentItems(studentId))
+        assertEquals(Triple(true, true, true), deletionMarkers(messageId, attachmentId, item.id))
+        assertTrue(Files.exists(blob))
+
+        val hardDelete = client.delete("$messagePath?mode=hard") { bearerAuth(studentToken) }
+        assertEquals(HttpStatusCode.NoContent, hardDelete.status)
+        assertEquals(Triple(null, null, null), deletionMarkers(messageId, attachmentId, item.id))
+        assertFalse(Files.exists(blob))
+        val savedReply = client.get("$channelPath/messages") {
+            bearerAuth(teacherToken)
+        }.body<List<MessageResponse>>().single()
+        assertEquals(reply.id, savedReply.id)
+        assertNull(savedReply.replyToId, "Hard delete must clear links to the deleted message")
+        val replyId = UUID.fromString(reply.id)
+        DatabaseFactory.transaction { sql ->
+            assertEquals(0, sql.one("SELECT count(*) FROM message_reactions WHERE message_id = ?", messageId) {
+                it.getInt(1)
+            })
+            sql.update("ALTER TABLE messages DROP CONSTRAINT messages_reply_to_fkey")
+            sql.update("UPDATE messages SET reply_to_id = ? WHERE id = ?", messageId, replyId)
+        }
+        SchemaMigrator.run()
+        SchemaMigrator.run()
+        assertNull(PostgresMessageRepository().findMessage(replyId)?.replyToId, "Migration must repair old links")
+    }
+
+    private fun deletionMarkers(messageId: UUID, attachmentId: UUID, itemId: UUID): Triple<Boolean?, Boolean?, Boolean?> =
+        DatabaseFactory.transaction { sql ->
+            Triple(
+                sql.one("SELECT deleted_at IS NOT NULL FROM messages WHERE id = ?", messageId) { it.getBoolean(1) },
+                sql.one("SELECT deleted_at IS NOT NULL FROM attachments WHERE id = ?", attachmentId) { it.getBoolean(1) },
+                sql.one("SELECT deleted_at IS NOT NULL FROM student_items WHERE id = ?", itemId) { it.getBoolean(1) },
+            )
+        }
 }

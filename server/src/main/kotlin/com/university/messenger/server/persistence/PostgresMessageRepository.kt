@@ -4,6 +4,7 @@ import com.university.messenger.domain.model.Account
 import com.university.messenger.domain.model.Attachment
 import com.university.messenger.domain.model.Message
 import com.university.messenger.domain.model.StudentItem
+import com.university.messenger.server.AppException
 import java.sql.ResultSet
 import java.time.Instant
 import java.util.UUID
@@ -20,6 +21,12 @@ class PostgresMessageRepository : MessageRepository {
         val messageId = UUID.randomUUID()
         val now = Instant.now()
         DatabaseFactory.transaction { sql ->
+            if (replyToId != null) {
+                sql.one(
+                    "SELECT id FROM messages WHERE id = ? AND channel_id = ? AND deleted_at IS NULL FOR SHARE",
+                    replyToId, channelId,
+                ) { it.uuid("id") } ?: throw AppException.NotFound("Message not found")
+            }
             sql.update(
                 """
                 INSERT INTO messages (id, channel_id, author_id, body, created_at, updated_at, reply_to_id)

@@ -251,6 +251,7 @@ class InMemoryMessenger : UserRepository, ChannelRepository, MessageRepository {
         val message = messages.find { it.id == id } ?: return emptyList()
         val names = message.attachments.mapNotNull { storedNames.remove(it.id) }
         messages.removeAll { it.id == id }
+        messages.replaceAll { if (it.replyToId == id) it.copy(replyToId = null) else it }
         items.removeAll { item -> message.attachments.any { it.id == item.attachmentId } }
         return names
     }
