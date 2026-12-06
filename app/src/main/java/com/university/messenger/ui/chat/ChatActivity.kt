@@ -74,10 +74,14 @@ class ChatViewModel(
     private val repository: MessengerRepository,
     private val channelId: String,
 ) : ViewModel() {
+    enum class LeaveState { IDLE, LEAVING, LEFT }
+
     private val stateHolder = MutableLiveData(ChatState())
     val state: LiveData<ChatState> = stateHolder
     private val detailsHolder = MutableLiveData<ChannelDetailsResponse>()
     val details: LiveData<ChannelDetailsResponse> = detailsHolder
+    private val leaveStateHolder = MutableLiveData(LeaveState.IDLE)
+    val leaveState: LiveData<LeaveState> = leaveStateHolder
     private val policy = FileUploadPolicy()
     var replyTarget: MessageResponse? = null
     private var refreshJob: Job? = null
@@ -175,6 +179,19 @@ class ChatViewModel(
 
     fun removeMember(memberId: String, onDone: () -> Unit) =
         changeGroup(onDone) { repository.removeGroupMember(channelId, memberId) }
+
+    fun leaveGroup() {
+        if (leaveStateHolder.value != LeaveState.IDLE) return
+        leaveStateHolder.value = LeaveState.LEAVING
+        viewModelScope.launch {
+            runCatching { repository.leaveGroup(channelId) }
+                .onSuccess { leaveStateHolder.value = LeaveState.LEFT }
+                .onFailure {
+                    showError(it)
+                    leaveStateHolder.value = LeaveState.IDLE
+                }
+        }
+    }
 
     suspend fun groupAvatar() = repository.groupAvatar(channelId)
     suspend fun memberAvatar(memberId: String) = repository.memberAvatar(channelId, memberId)
@@ -312,6 +329,13 @@ class ChatActivity : AppCompatActivity() {
             showSearch()
             true
         }
+        val leaveGroupItem = binding.toolbar.menu.add(R.string.chat_leave_group).apply {
+            isVisible = false
+            setOnMenuItemClickListener {
+                confirmLeaveGroup()
+                true
+            }
+        }
         if (intent.getBooleanExtra(EXTRA_MANAGE_MEMBERS, false)) {
             if (SessionStore.role == "TEACHER") {
                 binding.toolbar.menu.add(R.string.group_mail).setOnMenuItemClickListener {
@@ -337,6 +361,7 @@ class ChatActivity : AppCompatActivity() {
         val groupFallback = R.drawable.ic_campus_chat
         avatars.clear(binding.chatAvatar, groupFallback)
         viewModel.details.observe(this) { details ->
+            leaveGroupItem.isVisible = details.channel.kind == "GROUP" && !details.channel.canManageMembers
             binding.chatTitle.text = details.channel.title
             binding.chatMemberCount.text = resources.getQuantityString(
                 R.plurals.chat_member_count, details.members.size, details.members.size,
@@ -351,6 +376,10 @@ class ChatActivity : AppCompatActivity() {
             }
             viewModel.state.value?.let(::renderMessages)
         }
+        viewModel.leaveState.observe(this) { state ->
+            leaveGroupItem.isEnabled = state == ChatViewModel.LeaveState.IDLE
+            if (state == ChatViewModel.LeaveState.LEFT) finish()
+        }
         viewModel.state.observe(this) { state ->
             renderMessages(state)
             binding.emptyText.visibility = if (state.messages.isEmpty()) View.VISIBLE else View.GONE
@@ -363,6 +392,15 @@ class ChatActivity : AppCompatActivity() {
     override fun onResume() {
         super.onResume()
         if (::binding.isInitialized) viewModel.refreshDetails()
+    }
+
+    private fun confirmLeaveGroup() {
+        MaterialAlertDialogBuilder(this)
+            .setTitle(R.string.chat_leave_group)
+            .setMessage(R.string.chat_leave_group_confirmation)
+            .setNegativeButton(R.string.cancel, null)
+            .setPositiveButton(R.string.chat_leave_group) { _, _ -> viewModel.leaveGroup() }
+            .show()
     }
 
     private fun renderMessages(state: ChatState) {

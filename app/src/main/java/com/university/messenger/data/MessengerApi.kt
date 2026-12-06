@@ -61,6 +61,10 @@ class MessengerApi(private val client: io.ktor.client.HttpClient = ApiClient.htt
         client.delete(url("/api/channels/$channelId/members/$memberId")) { auth() }.requireSuccess()
     }
 
+    suspend fun leaveGroup(channelId: String) {
+        client.delete(url("/api/channels/$channelId/membership")) { auth() }.requireSuccess()
+    }
+
     suspend fun profileAvatar(): ByteArray? = avatar("/api/auth/me/avatar")
     suspend fun groupAvatar(channelId: String): ByteArray? = avatar("/api/channels/$channelId/avatar")
     suspend fun memberAvatar(channelId: String, memberId: String): ByteArray? =

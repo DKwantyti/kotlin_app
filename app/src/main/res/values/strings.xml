@@ -101,6 +101,10 @@
     <string
         name="chat_add_member">Add member</string>
     <string
+        name="chat_leave_group">Leave group</string>
+    <string
+        name="chat_leave_group_confirmation">Leave this group? You’ll need the owner to add you again to see its messages.</string>
+    <string
         name="chat_member_added">The member now has access to this group.</string>
     <string
         name="chat_member_error">Could not add this member.</string>
