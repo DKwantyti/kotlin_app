@@ -32,6 +32,11 @@ services:
       ENABLE_DEMO_TEACHER: ${ENABLE_DEMO_TEACHER:-false}
       GMAIL_ADDRESS: ${GMAIL_ADDRESS:-}
       GMAIL_APP_PASSWORD: ${GMAIL_APP_PASSWORD:-}
+      SMTP_HOST: ${SMTP_HOST:-}
+      SMTP_PORT: ${SMTP_PORT:-}
+      SMTP_LOGIN: ${SMTP_LOGIN:-}
+      SMTP_KEY: ${SMTP_KEY:-}
+      SMTP_FROM: ${SMTP_FROM:-}
       MAIL_PUBLIC_URL: ${MAIL_PUBLIC_URL:-}
       UPLOAD_DIR: /data/uploads
     volumes:

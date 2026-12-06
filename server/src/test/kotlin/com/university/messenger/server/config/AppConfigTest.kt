@@ -29,4 +29,38 @@ class AppConfigTest {
         )
         assertNotNull(AppConfig.fromEnv(env::get).mailService())
     }
+
+    @Test
+    fun smtpDefaultsDoNotEnableMailWithoutCredentials() {
+        val env = mapOf("SMTP_HOST" to "smtp-relay.brevo.com", "SMTP_PORT" to "587", "SMTP_LOGIN" to "login@smtp-brevo.com")
+        assertNull(AppConfig.fromEnv(env::get).mailService())
+    }
+
+    @Test
+    fun brevoUsesSeparateAuthenticationAndSenderSettings() {
+        val env = brevoEnvironment()
+        assertNotNull(AppConfig.fromEnv(env::get).mailService())
+    }
+
+    @Test
+    fun incompleteOrInvalidSmtpSettingsFail() {
+        val env = brevoEnvironment()
+        val cases = listOf(
+            env - "SMTP_FROM",
+            env + ("SMTP_FROM" to "login@smtp-brevo.com"),
+            env + ("SMTP_PORT" to "99999"),
+            env + ("GMAIL_ADDRESS" to "sender@gmail.com"),
+        )
+        cases.forEach { config ->
+            assertThrows<IllegalArgumentException> { AppConfig.fromEnv(config::get).mailService() }
+        }
+    }
+
+    private fun brevoEnvironment() = mapOf(
+        "SMTP_LOGIN" to "login@smtp-brevo.com",
+        "SMTP_KEY" to "example-smtp-key",
+        "SMTP_FROM" to "sender@example.test",
+        "MAIL_PUBLIC_URL" to "https://messenger.example.test",
+        "JWT_SECRET" to "x".repeat(32),
+    )
 }

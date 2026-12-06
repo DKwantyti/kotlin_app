@@ -72,7 +72,8 @@ Domyślna konfiguracja lokalna nie wymaga pliku `.env`. Aby zmienić ustawienia 
 | `UPLOAD_DIR` | Lokalny katalog plików, domyślnie `uploads`. Compose montuje go pod `/data/uploads`. |
 | `JWT_SECRET` | Własny losowy sekret o długości co najmniej 32 znaków dla poczty i wdrożeń. |
 | `ENABLE_DEMO_TEACHER` | Ustaw `true` wyłącznie w lokalnym demo. |
-| `GMAIL_ADDRESS`, `GMAIL_APP_PASSWORD`, `MAIL_PUBLIC_URL` | Razem włączają pocztę. Puste pola wyłączają pocztę. |
+| `SMTP_HOST`, `SMTP_PORT`, `SMTP_LOGIN`, `SMTP_KEY`, `SMTP_FROM` | Dane SMTP z STARTTLS. Domyślny host to `smtp-relay.brevo.com`, port `587`. |
+| `MAIL_PUBLIC_URL` | Publiczny adres HTTPS serwera dla linków w wiadomościach. |
 | `TEST_DB_URL`, `TEST_DB_USER`, `TEST_DB_PASSWORD` | Dane odrębnej bazy integracyjnej, eksportowane dla procesu Gradle. |
 
 Na potrzeby lokalnego demo ustaw `ENABLE_DEMO_TEACHER=true`, aby włączyć konto demonstracyjne. Domyślnie serwer nie tworzy tego konta i odrzuca logowanie na wcześniej utworzone konto demonstracyjne.
@@ -120,16 +121,20 @@ Ekrany obejmują logowanie, rejestrację studenta i wykładowcy, listę kanałó
 
 Dotknij wiadomości, aby otworzyć menu odpowiedzi, reakcji i kopiowania. Własne wiadomości można też edytować, ukrywać lub usuwać trwale. Menu paska rozmowy umożliwia wyszukiwanie w treści wiadomości i nazwach załączników. Właściciel grupy może z tego menu dodać uczestnika po adresie e-mail istniejącego konta.
 
-## E-mail przez Gmail
+## E-mail przez Brevo
 
-Przy starcie z Compose wypełnij pola w `.env` i ponownie uruchom `.\dev.ps1`. Przy bezpośrednim uruchomieniu Ktor wyeksportuj wartości przed startem serwera:
+Przy starcie z Compose wypełnij pola w `.env` i ponownie uruchom `.\dev.ps1`. Przy bezpośrednim uruchomieniu Ktor wyeksportuj wartości przed startem serwera.
 
-- `GMAIL_ADDRESS` — adres Gmail, z którego będą wysyłane wiadomości.
-- `GMAIL_APP_PASSWORD` — hasło aplikacji wygenerowane dla konta z weryfikacją dwuetapową. Zapisz je jako sekret środowiska serwera.
+- `SMTP_HOST` i `SMTP_PORT` — domyślnie `smtp-relay.brevo.com` i `587` (STARTTLS).
+- `SMTP_LOGIN` — login z ekranu SMTP & API w Brevo.
+- `SMTP_KEY` — klucz SMTP wygenerowany w Brevo i zapisany w lokalnym `.env`.
+- `SMTP_FROM` — adres nadawcy zweryfikowany w Brevo.
 - `MAIL_PUBLIC_URL` — publiczny adres HTTPS serwera obsługującego `/mail/verify` i `/mail/unsubscribe`.
 - `JWT_SECRET` — własny losowy sekret, co najmniej 32 znaki.
 
-Po restarcie nowy użytkownik otrzyma link ważny przez 24 godziny. Dotychczasowe konta mogą poprosić o link w „Mój profil” → „E-mail”. Przy włączonej poczcie dostęp do rozmów wymaga potwierdzenia adresu. Bez konfiguracji Gmail aplikacja działa w lokalnym trybie bez poczty. Gdy dostarczanie się nie uda, sprawdź hasło aplikacji, dostęp serwera do SMTP Gmail na porcie 587 i publiczną dostępność linków HTTPS.
+Po restarcie nowy użytkownik otrzyma link ważny przez 24 godziny. Dotychczasowe konta mogą poprosić o link w „Mój profil” → „E-mail”. Przy włączonej poczcie dostęp do rozmów wymaga potwierdzenia adresu. Dla lokalnego demo pozostaw dane logowania Gmail oraz `SMTP_KEY`, `SMTP_FROM` i `MAIL_PUBLIC_URL` puste.
+
+Dotychczasowe konta Gmail można nadal skonfigurować przez `GMAIL_ADDRESS` i `GMAIL_APP_PASSWORD` zamiast danych logowania SMTP i adresu `SMTP_FROM`.
 
 W „Mój profil” → „E-mail” można włączyć powiadomienia. Wiadomość prywatna wywołuje ogólne powiadomienie bez treści rozmowy. Wykładowca będący właścicielem grupy może przygotować i wysłać ogłoszenie z menu grupy lub utworzyć szkic na podstawie własnej wiadomości. Odbiorcy z potwierdzonym adresem i zgodą otrzymują indywidualne wiadomości z linkiem do wypisania się. Raport po wysłaniu pokazuje, ile wiadomości przyjął serwer poczty. Jedna wysyłka grupowa obsługuje do 50 subskrybentów.
 

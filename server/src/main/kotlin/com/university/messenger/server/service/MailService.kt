@@ -33,10 +33,16 @@ fun interface MailSender {
     fun send(to: String, subject: String, body: String)
 }
 
-class GmailSender(private val address: String, private val appPassword: String) : MailSender {
+class SmtpSender(
+    host: String,
+    port: Int,
+    private val login: String,
+    private val key: String,
+    private val fromAddress: String,
+) : MailSender {
     private val session = Session.getInstance(Properties().apply {
-        setProperty("mail.smtp.host", "smtp.gmail.com")
-        setProperty("mail.smtp.port", "587")
+        setProperty("mail.smtp.host", host)
+        setProperty("mail.smtp.port", port.toString())
         setProperty("mail.smtp.auth", "true")
         setProperty("mail.smtp.starttls.enable", "true")
         setProperty("mail.smtp.starttls.required", "true")
@@ -48,12 +54,12 @@ class GmailSender(private val address: String, private val appPassword: String) 
 
     override fun send(to: String, subject: String, body: String) {
         val message = MimeMessage(session).apply {
-            setFrom(InternetAddress(address, true))
+            setFrom(InternetAddress(fromAddress, true))
             setRecipient(Message.RecipientType.TO, InternetAddress(to, true))
             setSubject(subject, "UTF-8")
             setText(body, "UTF-8")
         }
-        Transport.send(message, address, appPassword)
+        Transport.send(message, login, key)
     }
 }
 
