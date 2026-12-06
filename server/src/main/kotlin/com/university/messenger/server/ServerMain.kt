@@ -29,11 +29,8 @@ import io.ktor.server.response.respond
 import io.ktor.server.routing.get
 import io.ktor.server.routing.routing
 import io.ktor.server.websocket.WebSockets
-import io.ktor.util.AttributeKey
 import kotlinx.serialization.SerializationException
 import kotlinx.serialization.json.Json
-
-val AppContextKey = AttributeKey<AppContext>("AppContext")
 
 fun main(args: Array<String>) {
     val config = AppConfig.fromEnv()
@@ -59,7 +56,6 @@ fun main(args: Array<String>) {
 }
 
 fun Application.module(context: AppContext) {
-    attributes.put(AppContextKey, context)
     install(ContentNegotiation) {
         json(Json { ignoreUnknownKeys = true })
     }
