@@ -185,4 +185,18 @@
         name="group_name_error">Enter at least two characters.</string>
     <string
         name="reaction_count">%1$s %2$d</string>
+    <string name="avatar_change">Change avatar</string>
+    <string name="avatar_remove">Remove avatar</string>
+    <string name="avatar_error">Could not update the avatar.</string>
+    <string name="chat_owner">%1$s (owner)</string>
+    <string name="group_manage">Manage group</string>
+    <string name="group_edit">Edit group</string>
+    <string name="group_description">Group description</string>
+    <string name="group_remove_member">Remove %1$s</string>
+    <string name="group_remove_confirm">Remove %1$s from this group?</string>
+    <string name="group_remove">Remove</string>
+    <plurals name="chat_member_count">
+        <item quantity="one">%d participant</item>
+        <item quantity="other">%d participants</item>
+    </plurals>
 </resources>

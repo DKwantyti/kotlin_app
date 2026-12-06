@@ -2,6 +2,7 @@ package com.university.messenger.data
 
 import com.university.messenger.domain.api.AuthResponse
 import com.university.messenger.domain.api.ChannelResponse
+import com.university.messenger.domain.api.ChannelDetailsResponse
 import com.university.messenger.domain.api.CreateGroupRequest
 import com.university.messenger.domain.api.ErrorResponse
 import com.university.messenger.domain.api.LiveEvent
@@ -21,6 +22,7 @@ import io.ktor.client.request.header
 import io.ktor.client.request.parameter
 import io.ktor.client.request.post
 import io.ktor.client.request.patch
+import io.ktor.client.request.put
 import com.university.messenger.domain.api.ReactionRequest
 import io.ktor.client.request.prepareGet
 import io.ktor.client.request.setBody
@@ -44,6 +46,46 @@ class ApiException(message: String) : Exception(message)
 
 class MessengerApi(private val client: io.ktor.client.HttpClient = ApiClient.http) {
     private val json = Json { ignoreUnknownKeys = true }
+
+    suspend fun channelDetails(channelId: String): ChannelDetailsResponse =
+        client.get(url("/api/channels/$channelId")) { auth() }.parse()
+
+    suspend fun updateGroup(channelId: String, name: String, description: String?): ChannelResponse =
+        client.patch(url("/api/channels/$channelId")) {
+            auth()
+            contentType(ContentType.Application.Json)
+            setBody(CreateGroupRequest(name, description))
+        }.parse()
+
+    suspend fun removeGroupMember(channelId: String, memberId: String) {
+        client.delete(url("/api/channels/$channelId/members/$memberId")) { auth() }.requireSuccess()
+    }
+
+    suspend fun profileAvatar(): ByteArray? = avatar("/api/auth/me/avatar")
+    suspend fun groupAvatar(channelId: String): ByteArray? = avatar("/api/channels/$channelId/avatar")
+    suspend fun memberAvatar(channelId: String, memberId: String): ByteArray? =
+        avatar("/api/channels/$channelId/members/$memberId/avatar")
+
+    suspend fun setProfileAvatar(image: ByteArray?) = setAvatar("/api/auth/me/avatar", image)
+    suspend fun setGroupAvatar(channelId: String, image: ByteArray?) = setAvatar("/api/channels/$channelId/avatar", image)
+
+    private suspend fun avatar(path: String): ByteArray? {
+        val response = client.get(url(path)) { auth() }
+        return if (response.status.value == 404) null else response.parse<ByteArray>()
+    }
+
+    private suspend fun setAvatar(path: String, image: ByteArray?) {
+        val response = if (image == null) {
+            client.delete(url(path)) { auth() }
+        } else {
+            client.put(url(path)) {
+                auth()
+                contentType(ContentType.Image.JPEG)
+                setBody(image)
+            }
+        }
+        response.requireSuccess()
+    }
 
     suspend fun checkHealth(serverUrl: String): Boolean {
         val response = client.get("$serverUrl/health") {
@@ -241,8 +283,12 @@ class MessengerApi(private val client: io.ktor.client.HttpClient = ApiClient.htt
     }
 
     private suspend inline fun <reified T> HttpResponse.parse(): T {
-        if (status.value !in 200..299) throw ApiException(errorMessage())
+        requireSuccess()
         return body()
+    }
+
+    private suspend fun HttpResponse.requireSuccess() {
+        if (status.value !in 200..299) throw ApiException(errorMessage())
     }
 
     private suspend fun HttpResponse.errorMessage(): String {

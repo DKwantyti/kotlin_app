@@ -40,6 +40,7 @@ import androidx.lifecycle.MutableLiveData
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
+import androidx.lifecycle.lifecycleScope
 import androidx.recyclerview.widget.LinearLayoutManager
 import androidx.recyclerview.widget.RecyclerView
 import com.university.messenger.R
@@ -48,9 +49,13 @@ import com.university.messenger.data.MessengerRepository
 import com.university.messenger.databinding.ActivityChatBinding
 import com.university.messenger.databinding.ItemMessageBinding
 import com.university.messenger.domain.api.MessageResponse
+import com.university.messenger.domain.api.ChannelDetailsResponse
+import com.university.messenger.domain.api.ChannelMemberResponse
 import com.university.messenger.domain.api.LiveEvent
 import com.university.messenger.domain.policy.FileUploadPolicy
 import com.university.messenger.domain.policy.UploadDecision
+import com.university.messenger.ui.AvatarImages
+import com.university.messenger.ui.prepareAvatar
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
@@ -71,6 +76,8 @@ class ChatViewModel(
 ) : ViewModel() {
     private val stateHolder = MutableLiveData(ChatState())
     val state: LiveData<ChatState> = stateHolder
+    private val detailsHolder = MutableLiveData<ChannelDetailsResponse>()
+    val details: LiveData<ChannelDetailsResponse> = detailsHolder
     private val policy = FileUploadPolicy()
     var replyTarget: MessageResponse? = null
     private var refreshJob: Job? = null
@@ -144,11 +151,39 @@ class ChatViewModel(
     fun addMember(email: String, onAdded: () -> Unit, onError: (String?) -> Unit) {
         viewModelScope.launch {
             runCatching { repository.addChannelMember(channelId, email) }
-                .onSuccess { onAdded() }
+                .onSuccess { refreshDetails(); onAdded() }
                 .onFailure {
                     if (it is CancellationException) throw it
                     onError(it.message)
                 }
+        }
+    }
+
+    fun refreshDetails(onLoaded: (ChannelDetailsResponse) -> Unit = {}) {
+        viewModelScope.launch {
+            runCatching { repository.channelDetails(channelId) }
+                .onSuccess { detailsHolder.value = it; onLoaded(it) }
+                .onFailure(::showError)
+        }
+    }
+
+    fun updateGroup(name: String, description: String?, onDone: () -> Unit) =
+        changeGroup(onDone) { repository.updateGroup(channelId, name, description) }
+
+    fun setGroupAvatar(image: ByteArray?, onDone: () -> Unit) =
+        changeGroup(onDone) { repository.setGroupAvatar(channelId, image) }
+
+    fun removeMember(memberId: String, onDone: () -> Unit) =
+        changeGroup(onDone) { repository.removeGroupMember(channelId, memberId) }
+
+    suspend fun groupAvatar() = repository.groupAvatar(channelId)
+    suspend fun memberAvatar(memberId: String) = repository.memberAvatar(channelId, memberId)
+
+    private fun changeGroup(onDone: () -> Unit, action: suspend () -> Unit) {
+        viewModelScope.launch {
+            runCatching { action() }
+                .onSuccess { refreshDetails(); onDone() }
+                .onFailure(::showError)
         }
     }
 
@@ -219,6 +254,8 @@ class ChatViewModel(
 
     private fun applyLive(event: LiveEvent) {
         if (event.type in setOf("ready", "message", "deleted")) refresh()
+        if (event.type == "ready" || event.type == "channel") refreshDetails()
+        if (event.type == "channel") refresh()
     }
 }
 
@@ -233,7 +270,10 @@ class ChatActivity : AppCompatActivity() {
     private val channelId: String by lazy { intent.getStringExtra(EXTRA_CHANNEL_ID).orEmpty() }
     private val viewModel: ChatViewModel by viewModels { ChatViewModelFactory(channelId) }
     private lateinit var binding: ActivityChatBinding
-    private val adapter by lazy { MessageAdapter(::download, ::showActions, ::jumpTo, viewModel::react) }
+    private val avatars by lazy { AvatarImages(lifecycleScope) }
+    private val adapter by lazy {
+        MessageAdapter(::download, ::showActions, ::jumpTo, viewModel::react, avatars, viewModel::memberAvatar)
+    }
 
     private fun download(message: MessageResponse) {
         val file = message.attachments.firstOrNull() ?: return
@@ -244,13 +284,27 @@ class ChatActivity : AppCompatActivity() {
     private val pickFile = registerForActivityResult(ActivityResultContracts.GetContent()) { uri ->
         if (uri != null) sendPickedFile(uri)
     }
+    private val pickAvatar = registerForActivityResult(ActivityResultContracts.GetContent()) { uri ->
+        if (uri != null) lifecycleScope.launch {
+            val image = try {
+                prepareAvatar(contentResolver, uri)
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (_: Exception) {
+                Toast.makeText(this@ChatActivity, R.string.avatar_error, Toast.LENGTH_SHORT).show()
+                return@launch
+            }
+            viewModel.setGroupAvatar(image) {}
+        }
+    }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         binding = ActivityChatBinding.inflate(layoutInflater)
         setContentView(binding.root)
         fitWindowContent(binding.root)
-        binding.toolbar.title = intent.getStringExtra(EXTRA_TITLE).orEmpty()
+        binding.chatTitle.text = intent.getStringExtra(EXTRA_TITLE).orEmpty()
+        binding.chatDetails.setOnClickListener { viewModel.refreshDetails(::showMembers) }
         binding.toolbar.setNavigationIcon(R.drawable.ic_chat_back)
         binding.toolbar.setNavigationContentDescription(R.string.chat_back)
         binding.toolbar.setNavigationOnClickListener { finish() }
@@ -280,16 +334,94 @@ class ChatActivity : AppCompatActivity() {
             viewModel.send(draft, target?.id) { clearDraft(draft, target) }
         }
         binding.attachButton.setOnClickListener { pickFile.launch("*/*") }
-        viewModel.state.observe(this) { state ->
-            val atBottom = !binding.messageList.canScrollVertically(1)
-            adapter.submit(state.messages) {
-                if (atBottom && adapter.itemCount > 0) binding.messageList.scrollToPosition(adapter.itemCount - 1)
+        val groupFallback = R.drawable.ic_campus_chat
+        avatars.clear(binding.chatAvatar, groupFallback)
+        viewModel.details.observe(this) { details ->
+            binding.chatTitle.text = details.channel.title
+            binding.chatMemberCount.text = resources.getQuantityString(
+                R.plurals.chat_member_count, details.members.size, details.members.size,
+            )
+            if (details.channel.kind == "DIRECT") {
+                val peer = details.members.firstOrNull { it.id != SessionStore.userId }
+                avatars.show(binding.chatAvatar, peer?.avatarVersion) {
+                    peer?.let { viewModel.memberAvatar(it.id) }
+                }
+            } else {
+                avatars.show(binding.chatAvatar, details.channel.avatarVersion, groupFallback) { viewModel.groupAvatar() }
             }
+            viewModel.state.value?.let(::renderMessages)
+        }
+        viewModel.state.observe(this) { state ->
+            renderMessages(state)
             binding.emptyText.visibility = if (state.messages.isEmpty()) View.VISIBLE else View.GONE
             binding.errorText.visibility = if (state.error == null) View.GONE else View.VISIBLE
             binding.errorText.text = state.error
         }
         viewModel.refresh()
+    }
+
+    override fun onResume() {
+        super.onResume()
+        if (::binding.isInitialized) viewModel.refreshDetails()
+    }
+
+    private fun renderMessages(state: ChatState) {
+        val atBottom = !binding.messageList.canScrollVertically(1)
+        adapter.submit(state.messages, viewModel.details.value?.members.orEmpty()) {
+            if (atBottom && adapter.itemCount > 0) binding.messageList.scrollToPosition(adapter.itemCount - 1)
+        }
+    }
+
+    private fun showMembers(details: ChannelDetailsResponse) {
+        showChannelDetails(
+            details, avatars, viewModel::memberAvatar,
+            onEdit = { showGroupEditor(details.channel) },
+            onAdd = ::showAddMember,
+            onChangeAvatar = { pickAvatar.launch("image/*") },
+            onRemoveAvatar = { viewModel.setGroupAvatar(null) {} },
+            onRemoveMember = { member ->
+                MaterialAlertDialogBuilder(this)
+                    .setMessage(getString(R.string.group_remove_confirm, member.displayName))
+                    .setNegativeButton(R.string.cancel, null)
+                    .setPositiveButton(R.string.group_remove) { _, _ ->
+                        viewModel.removeMember(member.id) { viewModel.refreshDetails(::showMembers) }
+                    }
+                    .show()
+            },
+        )
+    }
+
+    private fun showGroupEditor(channel: com.university.messenger.domain.api.ChannelResponse) {
+        val form = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        val name = EditText(this).apply {
+            setSingleLine()
+            hint = getString(R.string.group_name)
+            filters = arrayOf(InputFilter.LengthFilter(120))
+            setText(channel.title)
+        }
+        val description = EditText(this).apply {
+            hint = getString(R.string.group_description)
+            filters = arrayOf(InputFilter.LengthFilter(500))
+            setText(channel.description.orEmpty())
+        }
+        form.addView(name)
+        form.addView(description)
+        val dialog = MaterialAlertDialogBuilder(this)
+            .setTitle(R.string.group_edit)
+            .setView(dialogContent(form))
+            .setNegativeButton(R.string.cancel, null)
+            .setPositiveButton(R.string.save, null)
+            .show()
+        val save = dialog.getButton(AlertDialog.BUTTON_POSITIVE)
+        save.setOnClickListener {
+            val title = name.text.toString().trim()
+            if (title.length < 2) {
+                name.error = getString(R.string.group_name_error)
+                return@setOnClickListener
+            }
+            dialog.dismiss()
+            viewModel.updateGroup(title, description.text.toString()) {}
+        }
     }
 
     private fun sendPickedFile(uri: Uri) {
@@ -430,7 +562,7 @@ class ChatActivity : AppCompatActivity() {
             hint = getString(R.string.group_mail_subject)
             setSingleLine()
             filters = arrayOf(InputFilter.LengthFilter(120))
-            setText(getString(R.string.group_mail_template, binding.toolbar.title?.toString().orEmpty().take(90)))
+            setText(getString(R.string.group_mail_template, binding.chatTitle.text.toString().take(90)))
         }
         val body = EditText(this).apply {
             hint = getString(R.string.group_mail_body)
@@ -554,22 +686,28 @@ private fun android.content.Context.replyPreview(message: MessageResponse): Stri
     return getString(R.string.chat_reply_preview, message.authorName, excerpt.take(160))
 }
 
-private data class MessageRow(val message: MessageResponse, val reply: MessageResponse?)
+private data class MessageRow(val message: MessageResponse, val reply: MessageResponse?, val avatarVersion: String?)
 
 private class MessageAdapter(
     private val onDownload: (MessageResponse) -> Unit,
     private val onActions: (MessageResponse) -> Unit,
     private val onQuote: (String) -> Unit,
     private val onReact: (MessageResponse, String) -> Unit,
+    private val avatars: AvatarImages,
+    private val memberAvatar: suspend (String) -> ByteArray?,
 ) : ListAdapter<MessageRow, MessageAdapter.Holder>(object : DiffUtil.ItemCallback<MessageRow>() {
     override fun areItemsTheSame(old: MessageRow, new: MessageRow) = old.message.id == new.message.id
     override fun areContentsTheSame(old: MessageRow, new: MessageRow) = old == new
 }) {
     private val clock = DateTimeFormatter.ofPattern("HH:mm").withZone(ZoneId.systemDefault())
 
-    fun submit(data: List<MessageResponse>, onCommitted: () -> Unit) {
+    fun submit(data: List<MessageResponse>, members: List<ChannelMemberResponse>, onCommitted: () -> Unit) {
         val byId = data.associateBy { it.id }
-        submitList(data.map { MessageRow(it, byId[it.replyToId]) }) { onCommitted() }
+        val avatarVersions = members.associate { it.id to it.avatarVersion }
+        submitList(data.map { message ->
+            val version = if (message.authorId in avatarVersions) avatarVersions[message.authorId] else message.authorAvatarVersion
+            MessageRow(message, byId[message.replyToId], version)
+        }) { onCommitted() }
     }
 
     override fun onCreateViewHolder(parent: ViewGroup, viewType: Int): Holder {
@@ -578,14 +716,15 @@ private class MessageAdapter(
     }
 
     override fun onBindViewHolder(holder: Holder, position: Int) {
-        val (message, reply) = getItem(position)
+        val (message, reply, avatarVersion) = getItem(position)
         val binding = holder.binding
         val context = binding.root.context
         val own = message.authorId == SessionStore.userId
         val bubble = binding.bubble
         val gutter = (48 * context.resources.displayMetrics.density).toInt()
         val maxTextWidth = ((context.resources.configuration.screenWidthDp - 96).coerceAtLeast(120) * context.resources.displayMetrics.density).toInt()
-        listOf(binding.body, binding.files, binding.quote, binding.author).forEach { it.maxWidth = maxTextWidth }
+        listOf(binding.body, binding.files, binding.quote).forEach { it.maxWidth = maxTextWidth }
+        binding.author.maxWidth = maxTextWidth - (30 * context.resources.displayMetrics.density).toInt()
         bubble.layoutParams = (bubble.layoutParams as FrameLayout.LayoutParams).apply {
             gravity = if (own) Gravity.END else Gravity.START
             marginStart = if (own) gutter else 0
@@ -601,8 +740,8 @@ private class MessageAdapter(
         binding.body.setOnLongClickListener(actions)
         binding.files.setOnLongClickListener(actions)
         binding.quote.setOnLongClickListener(actions)
-        binding.author.isVisible = !own
         binding.author.text = message.authorName
+        avatars.show(binding.authorAvatar, avatarVersion) { memberAvatar(message.authorId) }
         binding.body.isVisible = message.body.isNotBlank()
         binding.body.text = message.body
         binding.quote.isVisible = message.replyToId != null
@@ -628,6 +767,11 @@ private class MessageAdapter(
                 setOnClickListener { onReact(message, emoji) }
             })
         }
+    }
+
+    override fun onViewRecycled(holder: Holder) {
+        avatars.clear(holder.binding.authorAvatar)
+        super.onViewRecycled(holder)
     }
 
     class Holder(val binding: ItemMessageBinding) : RecyclerView.ViewHolder(binding.root)

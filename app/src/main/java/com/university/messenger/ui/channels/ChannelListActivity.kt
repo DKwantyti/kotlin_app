@@ -15,6 +15,7 @@ import com.university.messenger.domain.api.MailPreferences
 import kotlinx.coroutines.CancellationException
 import com.university.messenger.domain.policy.RegistrationRules
 import androidx.activity.viewModels
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.appcompat.app.AlertDialog
 import androidx.appcompat.app.AppCompatActivity
 import androidx.lifecycle.LiveData
@@ -22,6 +23,7 @@ import androidx.lifecycle.MutableLiveData
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
+import androidx.lifecycle.lifecycleScope
 import androidx.recyclerview.widget.LinearLayoutManager
 import androidx.recyclerview.widget.RecyclerView
 import com.university.messenger.R
@@ -33,6 +35,8 @@ import com.university.messenger.domain.api.ChannelResponse
 import com.university.messenger.domain.api.UserResponse
 import com.university.messenger.ui.chat.ChatActivity
 import com.university.messenger.ui.logout
+import com.university.messenger.ui.AvatarImages
+import com.university.messenger.ui.prepareAvatar
 import com.university.messenger.ui.showServerSettings
 import kotlinx.coroutines.launch
 
@@ -69,6 +73,17 @@ class ChannelListViewModel(private val repository: MessengerRepository) : ViewMo
             runCatching { repository.profile() }
                 .onSuccess(onReady)
                 .onFailure { stateHolder.value = stateHolder.value?.copy(error = it.message) }
+        }
+    }
+
+    suspend fun profileAvatar() = repository.profileAvatar()
+    suspend fun groupAvatar(id: String) = repository.groupAvatar(id)
+
+    fun changeProfileAvatar(image: ByteArray?, onSaved: () -> Unit) {
+        viewModelScope.launch {
+            runCatching { repository.setProfileAvatar(image) }
+                .onSuccess { onSaved() }
+                .onFailure(::showMailError)
         }
     }
 
@@ -137,7 +152,24 @@ class ChannelListViewModelFactory : ViewModelProvider.Factory {
 
 class ChannelListActivity : AppCompatActivity() {
     private val viewModel: ChannelListViewModel by viewModels { ChannelListViewModelFactory() }
-    private val adapter = ChannelAdapter { channel -> openChat(channel) }
+    private val avatars by lazy { AvatarImages(lifecycleScope) }
+    private val adapter by lazy {
+        ChannelAdapter(avatars, viewModel::groupAvatar) { channel -> openChat(channel) }
+    }
+    private var profileAvatarRevision = 0
+    private val pickProfileAvatar = registerForActivityResult(ActivityResultContracts.GetContent()) { uri ->
+        if (uri != null) lifecycleScope.launch {
+            val image = try {
+                prepareAvatar(contentResolver, uri)
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (_: Exception) {
+                Toast.makeText(this@ChannelListActivity, R.string.avatar_error, Toast.LENGTH_SHORT).show()
+                return@launch
+            }
+            updateProfileAvatar(image)
+        }
+    }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -181,6 +213,7 @@ class ChannelListActivity : AppCompatActivity() {
     }
 
     private fun showProfile(profile: UserResponse) {
+        if (isFinishing || isDestroyed) return
         val profileBinding = DialogProfileBinding.inflate(layoutInflater)
         val input = profileBinding.profileName
         input.setText(profile.displayName)
@@ -192,6 +225,16 @@ class ChannelListActivity : AppCompatActivity() {
             .setNegativeButton(R.string.cancel, null)
             .setPositiveButton(R.string.save, null)
             .show()
+        avatars.show(profileBinding.profileAvatar, "profile/${profile.id}/$profileAvatarRevision") { viewModel.profileAvatar() }
+        dialog.setOnDismissListener { avatars.clear(profileBinding.profileAvatar) }
+        profileBinding.changeAvatarButton.setOnClickListener {
+            dialog.dismiss()
+            pickProfileAvatar.launch("image/*")
+        }
+        profileBinding.removeAvatarButton.setOnClickListener {
+            dialog.dismiss()
+            updateProfileAvatar(null)
+        }
         profileBinding.mailButton.setOnClickListener {
             dialog.dismiss()
             viewModel.loadMailPreferences(::showMailPreferences)
@@ -208,6 +251,13 @@ class ChannelListActivity : AppCompatActivity() {
                 input.error = error ?: getString(R.string.profile_save_error)
                 save.isEnabled = true
             }
+        }
+    }
+
+    private fun updateProfileAvatar(image: ByteArray?) {
+        viewModel.changeProfileAvatar(image) {
+            profileAvatarRevision++
+            viewModel.loadProfile(::showProfile)
         }
     }
 
@@ -268,6 +318,8 @@ class ChannelListActivity : AppCompatActivity() {
 }
 
 private class ChannelAdapter(
+    private val avatars: AvatarImages,
+    private val groupAvatar: suspend (String) -> ByteArray?,
     private val onClick: (ChannelResponse) -> Unit,
 ) : RecyclerView.Adapter<ChannelAdapter.Holder>() {
     private val items = mutableListOf<ChannelResponse>()
@@ -285,12 +337,18 @@ private class ChannelAdapter(
 
     override fun onBindViewHolder(holder: Holder, position: Int) {
         val item = items[position]
+        avatars.show(holder.binding.channelAvatar, item.avatarVersion, R.drawable.ic_campus_chat) { groupAvatar(item.id) }
         holder.binding.channelTitle.text = item.title
         holder.binding.channelKind.setText(if (item.kind == "DIRECT") R.string.direct_label else R.string.group_label)
         holder.binding.root.setOnClickListener { onClick(item) }
     }
 
     override fun getItemCount(): Int = items.size
+
+    override fun onViewRecycled(holder: Holder) {
+        avatars.clear(holder.binding.channelAvatar, R.drawable.ic_campus_chat)
+        super.onViewRecycled(holder)
+    }
 
     class Holder(val binding: ItemChannelBinding) : RecyclerView.ViewHolder(binding.root)
 }

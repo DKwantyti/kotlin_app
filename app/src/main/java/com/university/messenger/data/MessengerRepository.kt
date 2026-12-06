@@ -8,6 +8,15 @@ import java.io.File
 import java.io.InputStream
 
 class MessengerRepository(private val api: MessengerApi = MessengerApi()) {
+    suspend fun channelDetails(channelId: String) = api.channelDetails(channelId)
+    suspend fun updateGroup(channelId: String, name: String, description: String?) = api.updateGroup(channelId, name, description)
+    suspend fun removeGroupMember(channelId: String, memberId: String) = api.removeGroupMember(channelId, memberId)
+    suspend fun profileAvatar() = api.profileAvatar()
+    suspend fun groupAvatar(channelId: String) = api.groupAvatar(channelId)
+    suspend fun memberAvatar(channelId: String, memberId: String) = api.memberAvatar(channelId, memberId)
+    suspend fun setProfileAvatar(image: ByteArray?) = api.setProfileAvatar(image)
+    suspend fun setGroupAvatar(channelId: String, image: ByteArray?) = api.setGroupAvatar(channelId, image)
+
     suspend fun checkServer(serverUrl: String): Boolean = api.checkHealth(serverUrl)
 
     suspend fun login(email: String, password: String) {

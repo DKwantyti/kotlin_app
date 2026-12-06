@@ -11,9 +11,10 @@
     android:orientation="horizontal"
     android:padding="16dp">
     <ImageView
+        android:id="@+id/channelAvatar"
         android:layout_width="48dp"
         android:layout_height="48dp"
-        android:padding="12dp"
+        android:scaleType="centerCrop"
         android:src="@drawable/ic_campus_chat"
         android:background="@drawable/brand_tile"
         android:importantForAccessibility="no" />
