@@ -39,6 +39,27 @@ function Find-Adb {
     throw 'adb was not found. Install Android SDK Platform-Tools and set ANDROID_HOME or sdk.dir.'
 }
 
+function Find-AndroidJdk {
+    $studioPaths = Get-ItemProperty -Path @('HKLM:\SOFTWARE\Android Studio', 'HKCU:\SOFTWARE\Android Studio') `
+        -ErrorAction SilentlyContinue | ForEach-Object { $_.Path }
+    $studioPaths = @($studioPaths) + @("$env:ProgramFiles\Android\Android Studio")
+    $studioJdks = $studioPaths | Where-Object { $_ } | ForEach-Object { Join-Path $_ 'jbr' }
+    $pathJava = Get-Command java.exe -CommandType Application -ErrorAction SilentlyContinue
+    $pathJdk = if ($pathJava) { Split-Path -Parent (Split-Path -Parent $pathJava.Source) }
+
+    foreach ($directory in (@($env:JAVA_HOME, $env:STUDIO_JDK) + @($studioJdks) + @($pathJdk))) {
+        if (!$directory) { continue }
+        $bin = Join-Path $directory 'bin'
+        if ((Test-Path -LiteralPath (Join-Path $bin 'java.exe') -PathType Leaf) -and
+            (Test-Path -LiteralPath (Join-Path $bin 'javac.exe') -PathType Leaf) -and
+            (Test-Path -LiteralPath (Join-Path $bin 'jlink.exe') -PathType Leaf)) {
+            return $directory
+        }
+    }
+    throw 'Android needs a full JDK with java, javac and jlink. Set JAVA_HOME to the Android Studio jbr directory or a compatible JDK.'
+}
+
+$originalJavaHome = $env:JAVA_HOME
 Push-Location -LiteralPath $PSScriptRoot
 try {
     if (!(Get-Command docker -CommandType Application -ErrorAction SilentlyContinue)) {
@@ -53,6 +74,8 @@ try {
     if ($Device -and !$Android) { throw 'Use -Device with -Android.' }
     if ($Android) {
         $adb = Find-Adb
+        $env:JAVA_HOME = Find-AndroidJdk
+        Write-Host "Android JDK: $env:JAVA_HOME"
         $devices = @(Invoke-Checked $adb @('devices') | ForEach-Object {
             if ($_ -match '^(\S+)\s+device\s*$') { $Matches[1] }
         })
@@ -81,5 +104,6 @@ try {
         }
     }
 } finally {
+    $env:JAVA_HOME = $originalJavaHome
     Pop-Location
 }
