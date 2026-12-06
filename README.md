@@ -17,7 +17,30 @@ W wymaganiach jest zapis „MVVC”. Tu jest MVVM: ekran (View), ViewModel i rep
 
 ## Przygotowanie i uruchomienie
 
-Użyj JDK 17 lub nowszego i wrappera Gradle z repozytorium. Do uruchomienia bazy potrzebny jest Docker Compose lub lokalny PostgreSQL 16. Do zbudowania aplikacji zainstaluj w Android Studio platformę Android API 37 i skonfiguruj `ANDROID_HOME` lub `sdk.dir` w lokalnym pliku `local.properties`.
+### Jedna komenda
+
+Uruchom Docker z wtyczką Compose. W katalogu projektu w PowerShell wykonaj:
+
+```powershell
+.\dev.ps1            # PostgreSQL i API
+.\dev.ps1 -Android   # PostgreSQL, API oraz aplikacja na uruchomionym emulatorze
+.\dev.ps1 -Stop      # zatrzymanie bez usuwania danych
+```
+
+Wariant Android wymaga JDK 17 lub nowszego zgodnego z Gradle 9.3.1, platformy Android API 37, Android SDK Platform-Tools oraz uruchomionego emulatora lub autoryzowanego urządzenia USB. Ustaw `ANDROID_HOME` lub `sdk.dir` w lokalnym `local.properties`. Gdy działa kilka urządzeń, dodaj `-Device <serial>` z listy `adb devices`. Pierwszy start pobiera obrazy i zależności Gradle.
+
+API zwykle działa pod `http://localhost:8080`. Sprawdź `/health`, które powinno zwrócić `{"status":"ok"}`. Dane PostgreSQL pozostają w wolumenie, a pliki w katalogu `uploads`. Jeśli start się nie powiedzie, sprawdź stan i logi usług. Jeśli port 8080 jest zajęty przez ręcznie uruchomiony serwer, zatrzymaj go albo zmień `PORT` i podaj nowy port w ustawieniach Android.
+
+```bash
+docker compose --profile api up -d --build --wait --wait-timeout 90
+docker compose --profile api ps
+docker compose --profile api logs api postgres
+docker compose --profile api down
+```
+
+### Uruchamianie części osobno
+
+Do pracy z backendem użyj wrappera Gradle z repozytorium oraz PostgreSQL 16. Możesz uruchomić samą bazę z Compose albo użyć lokalnego PostgreSQL. Samo `docker compose up -d` nadal uruchamia PostgreSQL. Moduł Android można uruchomić niezależnie w Android Studio.
 
 Polecenia poniżej używają powłoki Bash. W PowerShell zamień `./gradlew` na `.\gradlew.bat`, a `export NAZWA=wartość` na `$env:NAZWA = 'wartość'`.
 
@@ -26,7 +49,7 @@ docker compose up -d postgres
 ./gradlew -PincludeAndroid=false :server:run
 ```
 
-Compose tworzy lokalną bazę `unimessenger` z kontem demonstracyjnym bazy `postgres` i hasłem `postgres`. Serwer inicjalizuje i aktualizuje schemat z `server/src/main/resources/schema.sql` przy starcie. Jeżeli korzystasz z własnej instancji PostgreSQL, utwórz bazę i ustaw dane połączenia przed uruchomieniem serwera.
+Compose tworzy lokalną bazę `unimessenger` z kontem demonstracyjnym bazy `postgres` i hasłem `postgres`. Serwer inicjalizuje i aktualizuje schemat z `server/src/main/resources/schema.sql` przy starcie. Gdy korzystasz z własnej instancji PostgreSQL, utwórz bazę i ustaw dane połączenia przed uruchomieniem serwera. Jeśli zmienisz dane logowania dla istniejącego wolumenu PostgreSQL, zmień je także w samej bazie.
 
 ```bash
 export DB_URL=jdbc:postgresql://localhost:5432/unimessenger
@@ -37,7 +60,20 @@ export UPLOAD_DIR=uploads
 curl -fsS http://localhost:8080/health
 ```
 
-`GET /health` zwraca `{"status":"ok"}`. Dla instalacji poza lokalnym komputerem ustaw własne dane bazy i losowy `JWT_SECRET` w środowisku serwera.
+### Konfiguracja środowiska
+
+Domyślna konfiguracja lokalna nie wymaga pliku `.env`. Aby zmienić ustawienia Compose, skopiuj `.env.example` do `.env`. Zmienne ustawione w powłoce mają pierwszeństwo. Ręczne `:server:run` czyta zmienne ustawione w powłoce, więc przed jego uruchomieniem wyeksportuj potrzebne wartości.
+
+| Zmienna | Ustawienie |
+|---|---|
+| `PORT` | Port API na komputerze, domyślnie `8080`. |
+| `DB_URL` | JDBC. Domyślny host w Compose to `postgres`, a przy uruchomieniu przez Gradle to `localhost`. |
+| `DB_USER`, `DB_PASSWORD` | Dane bazy. Wartości demonstracyjne `postgres` używaj lokalnie. |
+| `UPLOAD_DIR` | Lokalny katalog plików, domyślnie `uploads`. Compose montuje go pod `/data/uploads`. |
+| `JWT_SECRET` | Własny losowy sekret o długości co najmniej 32 znaków dla poczty i wdrożeń. |
+| `ENABLE_DEMO_TEACHER` | Ustaw `true` wyłącznie w lokalnym demo. |
+| `GMAIL_ADDRESS`, `GMAIL_APP_PASSWORD`, `MAIL_PUBLIC_URL` | Razem włączają pocztę. Puste pola wyłączają pocztę. |
+| `TEST_DB_URL`, `TEST_DB_USER`, `TEST_DB_PASSWORD` | Dane odrębnej bazy integracyjnej, eksportowane dla procesu Gradle. |
 
 Na potrzeby lokalnego demo ustaw `ENABLE_DEMO_TEACHER=true`, aby włączyć konto demonstracyjne. Domyślnie serwer nie tworzy tego konta i odrzuca logowanie na wcześniej utworzone konto demonstracyjne.
 
@@ -51,7 +87,13 @@ Student zakłada konto sam: email i własne hasło (minimum 8 znaków, litera i 
 Po sprawdzeniu statusu wykładowcy pracownik dziekanatu z dostępem do środowiska serwera wydaje kod dla jego adresu e-mail i jednostki. Polecenie korzysta z tych samych ustawień bazy co serwer. W środowisku uczelni ustaw własny `JWT_SECRET`.
 
 ```bash
-./gradlew -q :server:run --args='issue-teacher-code anna@uni.local "Computer science"'
+./gradlew -q -PincludeAndroid=false :server:run --args='issue-teacher-code anna@uni.local "Computer science"'
+```
+
+Przy uruchomieniu całego backendu w Compose użyj polecenia z tym samym środowiskiem i bazą co API:
+
+```bash
+docker compose --profile api exec api /app/bin/server issue-teacher-code anna@uni.local "Computer science"
 ```
 
 Przekaż wykładowcy wyświetlony kod prywatnym kanałem. Kod ma sześć cyfr (może zaczynać się od zera), jest ważny przez 24 godziny i blokuje się po pięciu błędnych próbach. Ponowne wydanie zastępuje poprzedni kod. Rejestracja wykorzystuje kod tylko raz i przypisuje jednostkę podaną przez dziekanat.
@@ -68,10 +110,9 @@ adb install -r app/build/outputs/apk/debug/app-debug.apk
 adb shell am start -n com.university.messenger/.ui.login.LoginActivity
 ```
 
-Adres serwera na ekranie logowania:
+W debug emulator ma domyślnie `http://10.0.2.2:8080`. Dla telefonu w tej samej sieci wybierz **Server settings** na ekranie logowania lub listy rozmów i wpisz `http://IP-komputera:8080`. Dla zdalnego API wpisz jego adres HTTPS. Wydanie release wymaga HTTPS.
 
-- emulator: `http://10.0.2.2:8080`
-- telefon w tej samej sieci: `http://IP-komputera:8080`
+W ustawieniach możesz sprawdzić połączenie z `/health` bez logowania lub przywrócić domyślny adres w debug. Zapisanie innego adresu kończy bieżącą sesję.
 
 Ekrany obejmują logowanie, rejestrację studenta i wykładowcy, listę kanałów, profil i czat. Z listy kanałów otwórz „Mój profil”, aby zmienić nazwę wyświetlaną. Rola, e-mail i jednostka pozostają danymi konta.
 
@@ -81,14 +122,14 @@ Dotknij wiadomości, aby otworzyć menu odpowiedzi, reakcji i kopiowania. Własn
 
 ## E-mail przez Gmail
 
-Na serwerze ustaw wszystkie zmienne środowiskowe:
+Przy starcie z Compose wypełnij pola w `.env` i ponownie uruchom `.\dev.ps1`. Przy bezpośrednim uruchomieniu Ktor wyeksportuj wartości przed startem serwera:
 
 - `GMAIL_ADDRESS` — adres Gmail, z którego będą wysyłane wiadomości.
 - `GMAIL_APP_PASSWORD` — hasło aplikacji wygenerowane dla konta z weryfikacją dwuetapową. Zapisz je jako sekret środowiska serwera.
 - `MAIL_PUBLIC_URL` — publiczny adres HTTPS serwera obsługującego `/mail/verify` i `/mail/unsubscribe`.
 - `JWT_SECRET` — własny losowy sekret, co najmniej 32 znaki.
 
-Po restarcie nowy użytkownik otrzyma link ważny przez 24 godziny. Dotychczasowe konta mogą poprosić o link w „Mój profil” → „E-mail”. Przy włączonej poczcie dostęp do rozmów wymaga potwierdzenia adresu. Bez konfiguracji Gmail aplikacja działa w lokalnym trybie bez poczty.
+Po restarcie nowy użytkownik otrzyma link ważny przez 24 godziny. Dotychczasowe konta mogą poprosić o link w „Mój profil” → „E-mail”. Przy włączonej poczcie dostęp do rozmów wymaga potwierdzenia adresu. Bez konfiguracji Gmail aplikacja działa w lokalnym trybie bez poczty. Gdy dostarczanie się nie uda, sprawdź hasło aplikacji, dostęp serwera do SMTP Gmail na porcie 587 i publiczną dostępność linków HTTPS.
 
 W „Mój profil” → „E-mail” można włączyć powiadomienia. Wiadomość prywatna wywołuje ogólne powiadomienie bez treści rozmowy. Wykładowca będący właścicielem grupy może przygotować i wysłać ogłoszenie z menu grupy lub utworzyć szkic na podstawie własnej wiadomości. Odbiorcy z potwierdzonym adresem i zgodą otrzymują indywidualne wiadomości z linkiem do wypisania się. Raport po wysłaniu pokazuje, ile wiadomości przyjął serwer poczty. Jedna wysyłka grupowa obsługuje do 50 subskrybentów.
 
@@ -129,6 +170,7 @@ curl -fsS -X DELETE "$API/api/messages/$MESSAGE?mode=hard" -H "Authorization: Be
 ```bash
 # Testy jednostkowe domeny oraz testy serwera z zależnościami w pamięci.
 ./gradlew :domain:test :server:test :app:assembleDebug
+./gradlew :app:testDebugUnitTest
 
 # Utwórz osobną bazę testową raz i uruchom integrację HTTP z PostgreSQL.
 docker compose exec postgres createdb -U postgres unimessenger_test
