@@ -19,7 +19,10 @@ data class ChannelSummary(
     val createdBy: UUID,
     override val deletedAt: Instant?,
     val avatarVersion: UUID? = null,
+    val lastMessage: ChannelLastMessage? = null,
 ) : Identifiable, SoftDeletable
+
+data class ChannelLastMessage(val authorName: String, val createdAt: Instant)
 
 data class ChannelMember(
     val id: UUID,

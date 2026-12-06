@@ -25,6 +25,7 @@ import com.university.messenger.server.persistence.DatabaseFactory
 import com.university.messenger.server.storage.LocalFileStorage
 import com.university.messenger.domain.api.AttachmentResponse
 import com.university.messenger.domain.api.ChannelResponse
+import com.university.messenger.domain.api.ChannelLastMessageResponse
 import com.university.messenger.domain.api.MessageResponse
 import com.university.messenger.domain.api.UserResponse
 import com.university.messenger.domain.model.ChannelSummary
@@ -121,6 +122,7 @@ fun ChannelSummary.toResponse(viewerId: UUID): ChannelResponse {
         canManageMembers = kind == com.university.messenger.domain.model.ChannelKind.GROUP && createdBy == viewerId,
         description = description,
         avatarVersion = avatarVersion?.toString(),
+        lastMessage = lastMessage?.let { ChannelLastMessageResponse(it.authorName, it.createdAt.toString()) },
     )
 }
 

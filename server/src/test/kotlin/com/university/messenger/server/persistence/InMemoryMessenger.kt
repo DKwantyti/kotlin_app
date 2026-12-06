@@ -4,6 +4,7 @@ import com.university.messenger.domain.model.Account
 import com.university.messenger.domain.model.AccountFactory
 import com.university.messenger.domain.model.Attachment
 import com.university.messenger.domain.model.ChannelKind
+import com.university.messenger.domain.model.ChannelLastMessage
 import com.university.messenger.domain.model.ChannelSummary
 import com.university.messenger.domain.model.ChannelMember
 import com.university.messenger.domain.model.DirectChannelKey
@@ -142,7 +143,11 @@ class InMemoryMessenger : UserRepository, ChannelRepository, MessageRepository {
             .filter { it.deletedAt == null && members[it.id]?.contains(userId) == true }
             .map { record ->
                 val title = if (record.kind == ChannelKind.DIRECT) peerName(record.id, userId) else record.name
-                summary(record, title)
+                val latest = messages.asSequence()
+                    .filter { it.channelId == record.id && !it.isDeleted() }
+                    .maxWithOrNull(compareBy<Message> { it.createdAt }.thenBy { it.id.toString() })
+                    ?.let { ChannelLastMessage(named(it).authorName, it.createdAt) }
+                summary(record, title).copy(lastMessage = latest)
             }
     }
 

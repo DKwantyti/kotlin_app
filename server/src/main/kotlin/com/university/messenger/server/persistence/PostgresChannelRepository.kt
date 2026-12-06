@@ -2,6 +2,7 @@ package com.university.messenger.server.persistence
 
 import com.university.messenger.domain.model.Account
 import com.university.messenger.domain.model.ChannelKind
+import com.university.messenger.domain.model.ChannelLastMessage
 import com.university.messenger.domain.model.ChannelSummary
 import com.university.messenger.domain.model.ChannelMember
 import com.university.messenger.domain.model.DirectChannelKey
@@ -99,16 +100,28 @@ class PostgresChannelRepository : ChannelRepository {
                            JOIN users u ON u.id = cm.user_id
                            WHERE cm.channel_id = c.id AND cm.user_id <> ?
                            LIMIT 1
-                       ) ELSE c.name END AS title
+                       ) ELSE c.name END AS title,
+                       author.display_name AS last_author_name, latest.created_at AS last_message_at
                 FROM channels c
                 JOIN channel_members me ON me.channel_id = c.id AND me.user_id = ?
+                LEFT JOIN LATERAL (
+                    SELECT m.author_id, m.created_at
+                    FROM messages m
+                    WHERE m.channel_id = c.id AND m.deleted_at IS NULL
+                    ORDER BY m.created_at DESC, m.id DESC
+                    LIMIT 1
+                ) latest ON TRUE
+                LEFT JOIN users author ON author.id = latest.author_id
                 WHERE c.deleted_at IS NULL
                 ORDER BY c.created_at DESC
                 """.trimIndent(),
                 userId,
                 userId,
             ) { result ->
-                result.toChannel(result.getString("title"))
+                val latest = result.instant("last_message_at")?.let { createdAt ->
+                    ChannelLastMessage(result.getString("last_author_name"), createdAt)
+                }
+                result.toChannel(result.getString("title")).copy(lastMessage = latest)
             }
         }
     }

@@ -5,6 +5,7 @@ import com.university.messenger.domain.api.MessageResponse
 import com.university.messenger.domain.api.PostMessageRequest
 import com.university.messenger.domain.api.ReactionRequest
 import com.university.messenger.domain.api.ChannelDetailsResponse
+import com.university.messenger.domain.api.ChannelResponse
 import com.university.messenger.domain.api.CreateGroupRequest
 import com.university.messenger.server.AppContext
 import com.university.messenger.server.MemoryTokens
@@ -204,6 +205,10 @@ class PostgresMessengerTest {
         application { module(context) }
         val client = createClient { install(ContentNegotiation) { json() } }
         val channelPath = "/api/channels/$groupId"
+        suspend fun channel() = client.get("/api/channels") { bearerAuth(teacherToken) }
+            .body<List<ChannelResponse>>().single { it.id == groupId.toString() }
+
+        assertNull(channel().lastMessage)
         val bytes = "Calculus notes".toByteArray()
         val upload = client.post("$channelPath/files") {
             bearerAuth(studentToken)
@@ -216,6 +221,8 @@ class PostgresMessengerTest {
         }
         assertEquals(HttpStatusCode.Created, upload.status, upload.body<String>())
         val message = upload.body<MessageResponse>()
+        assertEquals(message.authorName, channel().lastMessage?.authorName)
+        assertEquals(message.createdAt, channel().lastMessage?.createdAt)
         val messageId = UUID.fromString(message.id)
         val messagePath = "/api/messages/$messageId"
         val attachmentId = UUID.fromString(message.attachments.single().id)
@@ -252,6 +259,18 @@ class PostgresMessengerTest {
         assertEquals(HttpStatusCode.Created, replyResponse.status)
         val reply = replyResponse.body<MessageResponse>()
         assertEquals(message.id, reply.replyToId)
+        val latest = client.post("$channelPath/messages") {
+            bearerAuth(studentToken)
+            contentType(ContentType.Application.Json)
+            setBody(PostMessageRequest("To be deleted"))
+        }.body<MessageResponse>()
+        assertEquals(latest.authorName, channel().lastMessage?.authorName)
+        assertEquals(latest.createdAt, channel().lastMessage?.createdAt)
+        assertEquals(HttpStatusCode.NoContent, client.delete("/api/messages/${latest.id}?mode=soft") {
+            bearerAuth(studentToken)
+        }.status)
+        assertEquals(reply.authorName, channel().lastMessage?.authorName)
+        assertEquals(reply.createdAt, channel().lastMessage?.createdAt)
         val unauthorizedDelete = client.delete("$messagePath?mode=hard") { bearerAuth(teacherToken) }
         assertEquals(HttpStatusCode.Forbidden, unauthorizedDelete.status)
 

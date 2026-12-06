@@ -92,7 +92,11 @@ data class ChannelResponse(
     val description: String? = null,
     val canManageMembers: Boolean = false,
     val avatarVersion: String? = null,
+    val lastMessage: ChannelLastMessageResponse? = null,
 )
+
+@Serializable
+data class ChannelLastMessageResponse(val authorName: String, val createdAt: String)
 
 @Serializable
 data class ChannelMemberResponse(
