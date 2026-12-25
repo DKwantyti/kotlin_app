@@ -18,7 +18,9 @@ import com.university.messenger.server.service.SoftDeletionStrategy
 import com.university.messenger.server.realtime.ChannelLive
 import com.university.messenger.server.config.AppConfig
 import com.university.messenger.server.persistence.PostgresChannelRepository
+import com.university.messenger.server.persistence.PostgresMailRepository
 import com.university.messenger.server.persistence.PostgresMessageRepository
+import com.university.messenger.server.persistence.PostgresSecretRepository
 import com.university.messenger.server.persistence.PostgresUserRepository
 import com.university.messenger.server.persistence.SchemaMigrator
 import com.university.messenger.server.persistence.DatabaseFactory
@@ -75,15 +77,16 @@ fun productionContext(config: AppConfig): AppContext {
     val users = PostgresUserRepository()
     val hasher = BcryptPasswordHasher()
     if (config.demoTeacherEnabled) SeedData.run(users, hasher)
+    val secret = config.jwtSecret(PostgresSecretRepository())
     return buildContext(
         users = users,
         channels = PostgresChannelRepository(),
         messages = PostgresMessageRepository(),
         files = LocalFileStorage(config.uploadDir),
         hasher = hasher,
-        tokens = JwtTokenIssuer(config.jwtSecret),
+        tokens = JwtTokenIssuer(secret),
         demoTeacherEnabled = config.demoTeacherEnabled,
-        mail = config.mailService(),
+        mail = config.mailService(PostgresMailRepository(), secret),
     )
 }
 

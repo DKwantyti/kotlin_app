@@ -5,8 +5,9 @@ import com.university.messenger.domain.api.MailPreferences
 import com.university.messenger.domain.model.Account
 import com.university.messenger.domain.model.Role
 import com.university.messenger.server.AppException
-import com.university.messenger.server.persistence.DatabaseFactory
-import com.university.messenger.server.persistence.uuid
+import com.university.messenger.server.persistence.GroupMailClaim
+import com.university.messenger.server.persistence.MailRepository
+import com.university.messenger.server.persistence.VerificationClaim
 import jakarta.mail.Message
 import jakarta.mail.Session
 import jakarta.mail.Transport
@@ -65,6 +66,7 @@ class SmtpSender(
 
 class MailService(
     private val sender: MailSender,
+    private val mails: MailRepository,
     private val publicUrl: String,
     private val secret: String,
 ) {
@@ -77,49 +79,32 @@ class MailService(
         require(secret.length >= 32) { "Set a JWT_SECRET with at least 32 characters when using email" }
     }
 
-    fun preferences(id: UUID): MailPreferences = DatabaseFactory.transaction { sql ->
-        sql.one("SELECT email_verified_at IS NOT NULL, email_notifications FROM users WHERE id = ?", id) {
-            MailPreferences(true, it.getBoolean(1), it.getBoolean(2))
-        } ?: throw AppException.NotFound("User not found")
+    fun preferences(id: UUID): MailPreferences {
+        val state = mails.state(id) ?: throw AppException.NotFound("User not found")
+        return MailPreferences(true, state.verified, state.notifications)
     }
 
     fun updatePreferences(id: UUID, enabled: Boolean): MailPreferences {
-        val updated = DatabaseFactory.transaction { sql ->
-            sql.update(
-                """
-                UPDATE users SET email_notifications = ? WHERE id = ? AND deleted_at IS NULL
-                    AND (NOT ? OR email_verified_at IS NOT NULL)
-                """.trimIndent(),
-                enabled, id, enabled,
-            )
-        }
-        if (updated == 0) throw AppException.Forbidden("Confirm your email first")
+        if (!mails.setNotifications(id, enabled)) throw AppException.Forbidden("Confirm your email first")
         return preferences(id)
     }
 
     suspend fun sendVerification(actor: Account) {
         val token = encode(ByteArray(32).also(random::nextBytes))
         val now = Instant.now()
-        val hash = digest(token)
-        val claimed = DatabaseFactory.transaction { sql ->
-            sql.one("SELECT pg_advisory_xact_lock(609481301)") { Unit }
-            val updated = sql.update(
-                """
-                UPDATE users SET email_verify_hash = ?, email_verify_sent_at = ?
-                WHERE id = ? AND deleted_at IS NULL AND email_verified_at IS NULL
-                    AND (email_verify_sent_at IS NULL OR email_verify_sent_at <= ?)
-                """.trimIndent(),
-                hash, now, actor.id, now.minusSeconds(120),
-            )
-            if (updated > 0) {
-                val recent = sql.one("SELECT count(*) FROM users WHERE email_verify_sent_at > ?", now.minusSeconds(600)) {
-                    it.getInt(1)
-                } ?: 0
-                if (recent > 20) throw AppException.BadRequest("Email limit reached. Try again later.")
-            }
-            updated
+        val claim = mails.claimVerification(
+            userId = actor.id,
+            tokenHash = digest(token),
+            now = now,
+            allowedIfLastSentBefore = now.minusSeconds(VERIFY_COOLDOWN_SECONDS),
+            windowStart = now.minusSeconds(VERIFY_WINDOW_SECONDS),
+            windowLimit = VERIFY_WINDOW_LIMIT,
+        )
+        when (claim) {
+            VerificationClaim.NOT_DUE -> return
+            VerificationClaim.LIMIT_REACHED -> throw AppException.BadRequest("Email limit reached. Try again later.")
+            VerificationClaim.CLAIMED -> Unit
         }
-        if (claimed == 0) return
         if (!deliver(actor.email, "UniMessenger — potwierdź adres e-mail",
                 "Otwórz ten link i potwierdź adres w ciągu 24 godzin:\n${link("verify", token)}")) {
             // Keep the cooldown even if SMTP failed so retries remain rate limited.
@@ -127,25 +112,16 @@ class MailService(
         }
     }
 
-    fun verify(token: String): Boolean = DatabaseFactory.transaction { sql ->
+    fun verify(token: String): Boolean {
         val now = Instant.now()
-        sql.update(
-            """
-            UPDATE users SET email_verified_at = ?, email_verify_hash = NULL
-            WHERE email_verify_hash = ? AND deleted_at IS NULL AND email_verified_at IS NULL
-                AND email_verify_sent_at > ?
-            """.trimIndent(),
-            now, digest(token), now.minusSeconds(86_400),
-        ) > 0
+        return mails.confirmVerification(digest(token), now, now.minusSeconds(LINK_LIFETIME_SECONDS))
     }
 
     fun unsubscribe(token: String): Boolean {
         val rawId = token.substringBefore('.')
         val id = runCatching { UUID.fromString(rawId) }.getOrNull() ?: return false
         if (!MessageDigest.isEqual(unsubscribeToken(id).toByteArray(), token.toByteArray())) return false
-        return DatabaseFactory.transaction { sql ->
-            sql.update("UPDATE users SET email_notifications = FALSE WHERE id = ?", id) > 0
-        }
+        return mails.setNotifications(id, false)
     }
 
     suspend fun sendGroupMail(actor: Account, channelId: UUID, subject: String, body: String): GroupMailResult {
@@ -155,34 +131,23 @@ class MailService(
         if (title.length !in 1..120 || title.any { it.isISOControl() } || text.length !in 1..4000) {
             throw AppException.BadRequest("Enter a subject (up to 120 characters) and a message (up to 4000 characters)")
         }
-        val recipients = DatabaseFactory.transaction { sql ->
-            val now = Instant.now()
-            val claimed = sql.update(
-                """
-                UPDATE channels SET last_group_mail_at = ?
-                WHERE id = ? AND created_by = ? AND kind = 'GROUP' AND deleted_at IS NULL
-                    AND (last_group_mail_at IS NULL OR last_group_mail_at <= ?)
-                """.trimIndent(),
-                now, channelId, actor.id, now.minusSeconds(600),
-            )
-            if (claimed == 0) throw AppException.Forbidden("Only the group owner can send email, once every ten minutes")
-            val members = sql.query(
-                """
-                SELECT u.id, u.email FROM users u JOIN channel_members cm ON cm.user_id = u.id
-                WHERE cm.channel_id = ? AND u.id <> ? AND u.deleted_at IS NULL
-                    AND u.email_verified_at IS NOT NULL AND u.email_notifications
-                ORDER BY u.id LIMIT 51
-                """.trimIndent(),
-                channelId, actor.id,
-            ) { it.uuid("id") to it.getString("email") }
-            if (members.size > 50) throw AppException.BadRequest("Group email supports up to 50 subscribed recipients")
-            members
+        val now = Instant.now()
+        val claim = mails.claimGroupMail(
+            channelId, actor.id, now, now.minusSeconds(MAIL_COOLDOWN_SECONDS), GROUP_MAIL_LIMIT,
+        )
+        val recipients = when (claim) {
+            GroupMailClaim.NotAllowed ->
+                throw AppException.Forbidden("Only the group owner can send email, once every ten minutes")
+            GroupMailClaim.TooManyRecipients ->
+                throw AppException.BadRequest("Group email supports up to $GROUP_MAIL_LIMIT subscribed recipients")
+            is GroupMailClaim.Claimed -> claim.recipients
         }
         val accepted = coroutineScope {
-            recipients.map { (id, email) ->
+            recipients.map { recipient ->
                 async {
                     deliveries.withPermit {
-                        preferences(id).notifications && deliver(email, "UniMessenger — $title", "$text\n\n${footer(id)}")
+                        mails.state(recipient.id)?.notifications == true &&
+                            deliver(recipient.email, "UniMessenger — $title", "$text\n\n${footer(recipient.id)}")
                     }
                 }
             }.awaitAll().count { it }
@@ -191,21 +156,14 @@ class MailService(
     }
 
     suspend fun notifyDirectMessage(channelId: UUID, senderId: UUID) {
-        val recipient = DatabaseFactory.transaction { sql ->
-            val now = Instant.now()
-            sql.one(
-                """
-                UPDATE users u SET last_direct_mail_at = ? FROM channel_members cm, channels c
-                WHERE c.id = ? AND c.kind = 'DIRECT' AND c.deleted_at IS NULL AND cm.channel_id = c.id
-                    AND cm.user_id = u.id AND u.id <> ? AND u.deleted_at IS NULL AND u.email_notifications
-                    AND u.email_verified_at IS NOT NULL AND (u.last_direct_mail_at IS NULL OR u.last_direct_mail_at <= ?)
-                RETURNING u.id, u.email
-                """.trimIndent(),
-                now, channelId, senderId, now.minusSeconds(600),
-            ) { it.uuid("id") to it.getString("email") }
-        } ?: return
-        val (id, email) = recipient
-        deliver(email, "UniMessenger — nowa wiadomość", "Otwórz UniMessenger, aby odczytać wiadomość.\n\n${footer(id)}")
+        val now = Instant.now()
+        val recipient = mails.claimDirectMailRecipient(channelId, senderId, now, now.minusSeconds(MAIL_COOLDOWN_SECONDS))
+            ?: return
+        deliver(
+            recipient.email,
+            "UniMessenger — nowa wiadomość",
+            "Otwórz UniMessenger, aby odczytać wiadomość.\n\n${footer(recipient.id)}",
+        )
     }
 
     private suspend fun deliver(to: String, subject: String, body: String): Boolean = withContext(Dispatchers.IO) {
@@ -235,5 +193,11 @@ class MailService(
 
     private companion object {
         val random = SecureRandom()
+        const val VERIFY_COOLDOWN_SECONDS = 120L
+        const val VERIFY_WINDOW_SECONDS = 600L
+        const val VERIFY_WINDOW_LIMIT = 20
+        const val LINK_LIFETIME_SECONDS = 86_400L
+        const val MAIL_COOLDOWN_SECONDS = 600L
+        const val GROUP_MAIL_LIMIT = 50
     }
 }

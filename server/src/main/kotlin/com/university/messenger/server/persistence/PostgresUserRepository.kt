@@ -139,14 +139,15 @@ class PostgresUserRepository : UserRepository {
         return DatabaseFactory.transaction { sql ->
             sql.one(
                 """
-                SELECT u.id, u.email, u.password_hash, u.display_name, u.role, u.deleted_at, t.department
+                SELECT u.id, u.email, u.password_hash, u.display_name, u.role, u.deleted_at, t.department,
+                    u.email_verified_at IS NOT NULL AS email_verified
                 FROM users u
                 LEFT JOIN teachers t ON t.user_id = u.id
                 $where
                 """.trimIndent(),
                 arg,
             ) { result ->
-                StoredUser(result.toAccount(), result.getString("password_hash"))
+                StoredUser(result.toAccount(), result.getString("password_hash"), result.getBoolean("email_verified"))
             }
         }
     }

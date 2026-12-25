@@ -3,6 +3,7 @@ package com.university.messenger.server
 import com.university.messenger.domain.api.ErrorResponse
 import com.university.messenger.server.config.AppConfig
 import com.university.messenger.server.persistence.DatabaseFactory
+import com.university.messenger.server.persistence.PostgresSecretRepository
 import com.university.messenger.server.persistence.PostgresUserRepository
 import com.university.messenger.server.persistence.SchemaMigrator
 import com.university.messenger.server.security.BcryptPasswordHasher
@@ -43,7 +44,7 @@ fun main(args: Array<String>) {
         val auth = AuthService(
             PostgresUserRepository(),
             BcryptPasswordHasher(),
-            JwtTokenIssuer(config.jwtSecret),
+            JwtTokenIssuer(config.jwtSecret(PostgresSecretRepository())),
         )
         println(auth.issueTeacherCode(args[1], args[2]))
         return

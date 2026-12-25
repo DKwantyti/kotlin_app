@@ -13,6 +13,7 @@ import java.util.UUID
 data class StoredUser(
     val account: Account,
     val passwordHash: String,
+    val emailVerified: Boolean = false,
 )
 
 data class NewAttachment(
@@ -71,6 +72,46 @@ interface ChannelRepository {
     fun updateGroup(channelId: UUID, name: String, description: String?)
     fun readGroupAvatar(channelId: UUID): ByteArray?
     fun writeGroupAvatar(channelId: UUID, image: ByteArray?)
+}
+
+interface SecretRepository {
+    /** Returns the stored value, saving the result of [create] first when none exists. */
+    fun getOrCreate(name: String, create: () -> String): String
+}
+
+data class MailState(val verified: Boolean, val notifications: Boolean)
+
+data class MailRecipient(val id: UUID, val email: String)
+
+enum class VerificationClaim { CLAIMED, NOT_DUE, LIMIT_REACHED }
+
+sealed interface GroupMailClaim {
+    data object NotAllowed : GroupMailClaim
+    data object TooManyRecipients : GroupMailClaim
+    data class Claimed(val recipients: List<MailRecipient>) : GroupMailClaim
+}
+
+/** Each claim checks and records a send atomically, so concurrent requests cannot send twice. */
+interface MailRepository {
+    fun state(userId: UUID): MailState?
+    fun setNotifications(userId: UUID, enabled: Boolean): Boolean
+    fun claimVerification(
+        userId: UUID,
+        tokenHash: String,
+        now: Instant,
+        allowedIfLastSentBefore: Instant,
+        windowStart: Instant,
+        windowLimit: Int,
+    ): VerificationClaim
+    fun confirmVerification(tokenHash: String, now: Instant, sentAfter: Instant): Boolean
+    fun claimGroupMail(
+        channelId: UUID,
+        ownerId: UUID,
+        now: Instant,
+        allowedIfLastSentBefore: Instant,
+        maxRecipients: Int,
+    ): GroupMailClaim
+    fun claimDirectMailRecipient(channelId: UUID, senderId: UUID, now: Instant, allowedIfLastSentBefore: Instant): MailRecipient?
 }
 
 interface MessageRepository {

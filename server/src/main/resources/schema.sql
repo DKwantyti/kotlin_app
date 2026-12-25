@@ -124,3 +124,8 @@ CREATE TABLE IF NOT EXISTS student_items (
 
 CREATE INDEX IF NOT EXISTS student_items_student
     ON student_items (student_id);
+
+CREATE TABLE IF NOT EXISTS server_secrets (
+    name VARCHAR(64) PRIMARY KEY,
+    value TEXT NOT NULL
+);

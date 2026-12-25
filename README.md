@@ -70,7 +70,7 @@ Domyślna konfiguracja lokalna nie wymaga pliku `.env`. Aby zmienić ustawienia 
 | `DB_URL` | JDBC. Domyślny host w Compose to `postgres`, a przy uruchomieniu przez Gradle to `localhost`. |
 | `DB_USER`, `DB_PASSWORD` | Dane bazy. Wartości demonstracyjne `postgres` używaj lokalnie. |
 | `UPLOAD_DIR` | Lokalny katalog plików, domyślnie `uploads`. Compose montuje go pod `/data/uploads`. |
-| `JWT_SECRET` | Własny losowy sekret o długości co najmniej 32 znaków dla poczty i wdrożeń. |
+| `JWT_SECRET` | Własny losowy sekret, co najmniej 32 znaki. Bez niego serwer przy pierwszym starcie losuje sekret i zapisuje go w tabeli `server_secrets`, więc logowanie przetrwa restart. |
 | `ENABLE_DEMO_TEACHER` | Ustaw `true` wyłącznie w lokalnym demo. |
 | `SMTP_HOST`, `SMTP_PORT`, `SMTP_LOGIN`, `SMTP_KEY`, `SMTP_FROM` | Dane SMTP z STARTTLS. Domyślny host to `smtp-relay.brevo.com`, port `587`. |
 | `MAIL_PUBLIC_URL` | Publiczny adres HTTPS serwera dla linków w wiadomościach. |

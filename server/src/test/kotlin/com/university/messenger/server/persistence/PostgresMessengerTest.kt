@@ -73,6 +73,9 @@ class PostgresMessengerTest {
                 val separator = if ('?' in url) "&" else "?"
                 DatabaseFactory.init(DatabaseConfig("$url${separator}currentSchema=$schema", user, password))
                 SchemaMigrator.run()
+                val secrets = PostgresSecretRepository()
+                assertEquals("first", secrets.getOrCreate("jwt") { "first" })
+                assertEquals("first", secrets.getOrCreate("jwt") { "second" })
                 val users = PostgresUserRepository()
                 val messages = PostgresMessageRepository()
                 val files = LocalFileStorage(storageRoot)
@@ -93,7 +96,9 @@ class PostgresMessengerTest {
                 )
 
                 val sent = mutableListOf<Pair<String, String>>()
-                val mail = MailService({ to, _, body -> sent += to to body }, "https://messenger.example", "t".repeat(32))
+                val mail = MailService(
+                    { to, _, body -> sent += to to body }, PostgresMailRepository(), "https://messenger.example", "t".repeat(32),
+                )
                 assertFalse(mail.preferences(student.id).verified)
                 assertThrows<AppException.Forbidden> { mail.updatePreferences(student.id, true) }
                 runBlocking {

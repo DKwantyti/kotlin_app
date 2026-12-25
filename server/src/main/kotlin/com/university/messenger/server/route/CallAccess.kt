@@ -16,7 +16,7 @@ fun ApplicationCall.account(context: AppContext, requireVerified: Boolean = true
     val userId = context.tokens.userId(header.removePrefix("Bearer ").trim())
     val stored = context.users.findById(userId) ?: throw AppException.Unauthorized("Session expired")
     context.auth.ensureEnabled(stored.account)
-    if (requireVerified && context.mail?.preferences(userId)?.verified == false) {
+    if (requireVerified && context.mail != null && !stored.emailVerified) {
         throw AppException.Forbidden("Confirm your email in My profile before using the messenger")
     }
     return stored.account

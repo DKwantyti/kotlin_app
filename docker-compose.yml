@@ -28,7 +28,7 @@ services:
       DB_URL: ${DB_URL:-jdbc:postgresql://postgres:5432/unimessenger}
       DB_USER: ${DB_USER:-postgres}
       DB_PASSWORD: ${DB_PASSWORD:-postgres}
-      JWT_SECRET: ${JWT_SECRET:-dev-secret-change-me}
+      JWT_SECRET: ${JWT_SECRET:-}
       ENABLE_DEMO_TEACHER: ${ENABLE_DEMO_TEACHER:-false}
       GMAIL_ADDRESS: ${GMAIL_ADDRESS:-}
       GMAIL_APP_PASSWORD: ${GMAIL_APP_PASSWORD:-}
