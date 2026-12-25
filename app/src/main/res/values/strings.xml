@@ -29,6 +29,8 @@
     <string
         name="logout">Log out</string>
     <string
+        name="session_expired">Your session has expired. Please sign in again.</string>
+    <string
         name="message_hint">Message</string>
     <string
         name="send">Send</string>

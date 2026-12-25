@@ -1,6 +1,8 @@
 package com.university.messenger.data
 
 import android.content.Context
+import android.os.Handler
+import android.os.Looper
 import com.university.messenger.BuildConfig
 
 object SessionStore {
@@ -68,6 +70,16 @@ object SessionStore {
 
     fun clearSession() {
         sessionClearedEditor().apply()
+    }
+
+    /** Called on the main thread after the server rejected the saved token. */
+    var onExpired: (() -> Unit)? = null
+
+    /** Ignores tokens from older sessions so a fresh login is not cleared. */
+    fun expire(rejectedToken: String) {
+        if (token != rejectedToken) return
+        clearSession()
+        Handler(Looper.getMainLooper()).post { onExpired?.invoke() }
     }
 
     private fun sessionClearedEditor() = prefs.edit().remove(TOKEN).remove(ROLE).remove(NAME).remove("user_id")
